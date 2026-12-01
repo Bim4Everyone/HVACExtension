@@ -269,7 +269,9 @@ def create_new_row(element, variant, number):
         note=note,
         smr_block=shared_block,
         smr_section=shared_section,
-        smr_floor=shared_floor
+        smr_floor=shared_floor,
+        created_phase_id=element.CreatedPhaseId if element.HasPhases() else ElementId.InvalidElementId,
+        demolished_phase_id=element.DemolishedPhaseId if element.HasPhases() else ElementId.InvalidElementId
     )
 
     return new_row
@@ -434,7 +436,9 @@ def optimize_generation_list(new_rows):
                new_row.note,
                new_row.smr_block,
                new_row.smr_section,
-               new_row.smr_floor)
+               new_row.smr_floor,
+               new_row.created_phase_id,
+               new_row.demolished_phase_id)
         if key in unique_rows:
             unique_rows[key].number += new_row.number
         else:
@@ -453,7 +457,9 @@ def optimize_generation_list(new_rows):
                 note=new_row.note,
                 smr_block=new_row.smr_block,
                 smr_section=new_row.smr_section,
-                smr_floor=new_row.smr_floor
+                smr_floor=new_row.smr_floor,
+                created_phase_id=new_row.created_phase_id,
+                demolished_phase_id=new_row.demolished_phase_id
             )
 
     result.extend(unique_rows.values())

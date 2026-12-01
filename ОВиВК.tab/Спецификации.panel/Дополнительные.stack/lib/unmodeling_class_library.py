@@ -170,7 +170,9 @@ class RowOfSpecification:
                  note = '',
                  smr_block = '',
                  smr_section = '',
-                 smr_floor = ''):
+                 smr_floor = '',
+                 created_phase_id = ElementId.InvalidElementId,
+                 demolished_phase_id = ElementId.InvalidElementId):
 
         """
         Инициализация класса строки спецификации
@@ -205,6 +207,8 @@ class RowOfSpecification:
         self.smr_block = smr_block
         self.smr_section = smr_section
         self.smr_floor = smr_floor
+        self.created_phase_id = created_phase_id
+        self.demolished_phase_id = demolished_phase_id
 
         self.local_description = local_description
         self.diameter = 0
@@ -236,9 +240,10 @@ class UnmodelingFactory:
     doc = None
 
     COORDINATE_STEP = 0.01  # Шаг координаты на который разносим немоделируемые. ~3 мм, чтоб они не стояли в одном месте и чтоб не растягивали чертеж своим существованием
-    DESCRIPTION_PARAM_NAME = 'ФОП_ВИС_Назначение'  # Пока нет в платформе, будет добавлено и перенесено в RevitParams
+    DESCRIPTION_PARAM_NAME = SharedParamsConfig.Instance.Description.Name
+    OLD_DESCRIPTION_PARAM_NAME = 'ФОП_ВИС_Назначение'
 
-    # Значения параметра "ФОП_ВИС_Назначение" по которому определяется удалять элемент или нет
+    # Значения параметра "ФОП_Описание" по которому определяется удалять элемент или нет
     EMPTY_DESCRIPTION = 'Пустая строка'
     IMPORT_DESCRIPTION = 'Импорт немоделируемых'
     MATERIAL_DESCRIPTION = 'Расчет краски и креплений'
@@ -662,10 +667,13 @@ class UnmodelingFactory:
 
         with revit.Transaction("BIM: Очистка немоделируемых"):
             for element in generic_model_collection:
-                if element.IsExistsParam(self.DESCRIPTION_PARAM_NAME):
+                if (element.IsExistsParam(self.DESCRIPTION_PARAM_NAME)
+                        or element.IsExistsParam(self.OLD_DESCRIPTION_PARAM_NAME)):
                     elem_type = self.doc.GetElement(element.GetTypeId())
                     current_name = elem_type.get_Parameter(BuiltInParameter.ALL_MODEL_FAMILY_NAME).AsString()
                     current_description = element.GetParamValueOrDefault(self.DESCRIPTION_PARAM_NAME)
+                    if not current_description:
+                        current_description = element.GetParamValueOrDefault(self.OLD_DESCRIPTION_PARAM_NAME)
 
                     if current_name == self.FAMILY_NAME:
                         if current_description is None or description in current_description:
@@ -698,6 +706,10 @@ class UnmodelingFactory:
 
         # Создаем элемент и назначаем рабочий набор
         family_inst = self.doc.Create.NewFamilyInstance(loc, family_symbol, Structure.StructuralType.NonStructural)
+
+        if new_row_data.created_phase_id != ElementId.InvalidElementId:
+            family_inst.CreatedPhaseId = new_row_data.created_phase_id
+        family_inst.DemolishedPhaseId = new_row_data.demolished_phase_id
 
         family_inst_workset = family_inst.get_Parameter(BuiltInParameter.ELEM_PARTITION_PARAM)
         family_inst_workset.Set(self.ws_id.IntegerValue)
@@ -840,6 +852,7 @@ class UnmodelingFactory:
                         SharedParamsConfig.Instance.BuildingWorksSection,
                         SharedParamsConfig.Instance.BuildingWorksLevel,
                         SharedParamsConfig.Instance.VISSettings,
+                        SharedParamsConfig.Instance.Description,
                         SharedParamsConfig.Instance.VISSpecNumbersCurrency]
 
 
