@@ -13,8 +13,8 @@
       "NoteValue": "IsInsulated ? 0 : Area_m2 * 0.2 * 2 * ProjectStock",
       "NoteFormat": "{NoteValue} кг",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_002": {
       "ConfigName": "Грунтовка труб в изоляции",
@@ -29,8 +29,8 @@
       "NoteValue": "IsInsulated ? Area_m2 * 0.1 * ProjectStock * 2 : 0",
       "NoteFormat": "{NoteValue} кг",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_003": {
       "ConfigName": "Грунтовка труб без изоляции",
@@ -42,11 +42,11 @@
       "Unit": "м²",
       "Creator": "",
       "ValueFormula": "IsInsulated ? 0 : Area_m2 * ProjectStock",
-      "NoteValue": "IsInsulated ?  0 : Area_m2 * 0.1 * ProjectStock * 2",
+      "NoteValue": "IsInsulated ?  0 : Area_m2 * 0.1 * ProjectStock",
       "NoteFormat": "{NoteValue} кг",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_004": {
       "ConfigName": "Металл для воздуховодов",
@@ -61,8 +61,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_005": {
       "ConfigName": "Металл для трубопроводов",
@@ -77,8 +77,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_007": {
       "ConfigName": "Хомут трубный Rapid",
@@ -93,8 +93,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_009": {
       "ConfigName": "Комплекты заделки для трубопроводов",
@@ -109,8 +109,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_010": {
       "ConfigName": "Комплекты заделки для воздуховодов",
@@ -125,8 +125,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_011": {
       "ConfigName": "(Изоляция труб)Клей Energoflex",
@@ -141,8 +141,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_012": {
       "ConfigName": "(Изоляция труб)Очиститель Energoflex",
@@ -157,8 +157,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_013": {
       "ConfigName": "(Изоляция труб)Лента Energoflex",
@@ -173,8 +173,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_014": {
       "ConfigName": "(Огнезащита воздуховодов)Лента самоклеющаяся",
@@ -189,8 +189,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_015": {
       "ConfigName": "(Огнезащита воздуховодов)Огнезащитный клей",
@@ -205,8 +205,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_016": {
       "ConfigName": "(Изоляция воздуховодов)Лента стальная",
@@ -221,8 +221,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_017": {
       "ConfigName": "(Изоляция воздуховодов)Сетка металлическая",
@@ -237,8 +237,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_018": {
       "ConfigName": "(Изоляция воздуховодов)Проволока",
@@ -253,14 +253,14 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_019": {
       "ConfigName": "(Изоляция воздуховодов)Кожух",
       "Category": "-2008123",
       "Group": "99_Расходники изоляции",
-      "Name": "Покровной слой из стальных алюминиевых листов толщиной 0,55мм с креплением стальными полосами 30х4.",
+      "Name": "Покровной слой из стальных листов толщиной 0,55мм с креплением стальными полосами 30х4.",
       "Mark": "",
       "Code": "",
       "Unit": "м²",
@@ -269,8 +269,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_020": {
       "Category": "-2008044",
@@ -282,8 +282,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false,
+      "NumberRounding": 1,
+      "NoteRounding": 1,
       "ConfigName": "Хомут + шпилька(Трубы PP-R)",
       "Unit": "кг.",
       "ValueFormula": "ProjectStock * Length_m * (\n  Diameter_mm < 14.5 ? 0 :\n  Diameter_mm == 15 ? 0.6996 :\n  Diameter_mm <= 20 ? 0.7076 :\n  Diameter_mm <= 25 ? 0.5930 :\n  Diameter_mm <= 32 ? 0.5226 :\n  Diameter_mm <= 40 ? 0.5747 :\n  Diameter_mm <= 50 ? 0.5040 :\n  Diameter_mm <= 65 ? 0.4442 :\n  Diameter_mm <= 80 ? 0.4685 :\n  Diameter_mm <= 90 ? 0.4582 :\n  Diameter_mm <= 100 ? 0.6733 :\n  0.7173\n)"
@@ -298,8 +298,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false,
+      "NumberRounding": 1,
+      "NoteRounding": 1,
       "ConfigName": "Хомут + шпилька(Трубы стальные)",
       "Unit": "кг.",
       "ValueFormula": "ProjectStock * Length_m * (\n  Diameter_mm < 14.5 ? 0 :\n  Diameter_mm == 15 ? 0.2332 :\n  Diameter_mm <= 20 ? 0.1769 :\n  Diameter_mm <= 25 ? 0.1779 :\n  Diameter_mm <= 32 ? 0.1463 :\n  Diameter_mm <= 40 ? 0.1233 :\n  Diameter_mm <= 50 ? 0.4129 :\n  Diameter_mm <= 65 ? 0.3377 :\n  Diameter_mm <= 80 ? 0.3797 :\n  Diameter_mm <= 100 ? 0.4604 :\n  Diameter_mm <= 125 ? 0.7160 :\n  0.8493\n)"
@@ -314,8 +314,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false,
+      "NumberRounding": 1,
+      "NoteRounding": 1,
       "ConfigName": "Хомут + шпилька(Трубы ПП и ПВХ, SML)",
       "Unit": "кг.",
       "ValueFormula": "ProjectStock * Length_m * (\n  OutDiameter_mm < 31 ? 0 :\n  OutDiameter_mm == 32 ? 0.7116 :\n  OutDiameter_mm <= 40 ? 0.7316 :\n  OutDiameter_mm <= 50 ? 1.8256 :\n  OutDiameter_mm <= 75 ? 1.4260 :\n  OutDiameter_mm <= 90 ? 1.7138 :\n  OutDiameter_mm <= 110 ? 2.1927 :\n  OutDiameter_mm <= 125 ? 2.8720 :\n  OutDiameter_mm <= 160 ? 2.8256 :\n  2.7320\n)"
@@ -330,8 +330,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false,
+      "NumberRounding": 1,
+      "NoteRounding": 1,
       "ConfigName": "Хомут + шпилька(Трубы чугунные ГОСТ)",
       "Unit": "кг.",
       "ValueFormula": "ProjectStock * Length_m * (\n  OutDiameter_mm < 49.5 ? 0 :\n  OutDiameter_mm <= 65 ? 0.7307 :\n  OutDiameter_mm <= 118 ? 1.3500 :\n  2.7125\n)"
@@ -349,8 +349,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     },
     "config_025": {
       "ConfigName": "Огнезащита траверсов",
@@ -365,8 +365,8 @@
       "NoteValue": "",
       "NoteFormat": "",
       "AssignedElementIds": [],
-      "RoundUpTotal": false,
-      "RoundUpNoteTotal": false
+      "NumberRounding": 1,
+      "NoteRounding": 1
     }
   },
   "UnmodelingSettings": {
