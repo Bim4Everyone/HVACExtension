@@ -200,14 +200,15 @@ class TextParser:
     @staticmethod
     def parse_size(value):
         """Возвращает (длина в мм, число секций) из поля «Размер»."""
-        match = re.match(u'^\\s*([0-9]+(?:[.,][0-9]+)?)\\s*(szt\\.?|м|m)\\s*$',
+        match = re.match(u'^\\s*([0-9]+(?:[.,][0-9]+)?)\\s*'
+                         u'(?:(?P<section_unit>szt|эл)\\.?|[мm])\\s*$',
                          value, re.IGNORECASE)
         if match is None:
             raise ValueError(u'Неизвестный формат размера прибора: «{0}».'.format(value))
         number = TextParser.parse_float(match.group(1))
         if number <= 0:
             raise ValueError(u'Размер прибора должен быть положительным: «{0}».'.format(value))
-        if match.group(2).lower().startswith('szt'):
+        if match.group('section_unit'):
             if number != int(number):
                 raise ValueError(u'Количество секций должно быть целым: «{0}».'.format(value))
             return None, int(number)
