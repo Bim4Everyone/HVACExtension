@@ -26,6 +26,8 @@ from System.Collections.Generic import *
 
 from Autodesk.Revit.DB import *
 from Autodesk.Revit.DB import InternalOrigin
+from Autodesk.Revit.Exceptions import ArgumentException as RevitArgumentException
+from Autodesk.Revit.Exceptions import InvalidOperationException as RevitInvalidOperationException
 from Autodesk.Revit.UI.Selection import Selection
 from Autodesk.DesignScript.Geometry import *
 
@@ -56,6 +58,7 @@ OUTER_VALVE_NAME = "ZAWTERM"
 FAMILY_NAME_CONST = u'Универсальный'
 DEBUG_MODE = False
 EPSILON = 1e-9
+CONNECTOR_POSITION_TOLERANCE_MM = 0.1
 
 JSON_CONFIG = 'config.json'
 
@@ -411,27 +414,11 @@ class EquipmentDataCache:
             setting = item["setting"]
 
             if data.type_name == EQUIPMENT_TYPE_NAME:
-                # 1. Код Audytor
-                if element.IsExistsParam(RevitParamNames.CODE):
-                    old_code = str(element.GetParamValue(RevitParamNames.CODE) or "")
-                    new_code = str(data.code or "")
-                    if old_code != new_code:
-                        element.SetParamValue(RevitParamNames.CODE, new_code)
-                        self._changes.append({
-                            "element_id": element.Id,
-                            "param_name": RevitParamNames.CODE,
-                            "old_value": old_code,
-                            "new_value": new_code
-                        })
-                # 2. Размер: галочки в типоразмере, значения в экземпляре.
-                if self._type_flag_enabled(element, RevitParamNames.SECTIONAL_DEVICE):
-                    self._write_size(element, RevitParamNames.SECTION_COUNT,
-                                     data.section_count, is_length=False)
-                if self._type_flag_enabled(element, RevitParamNames.LENGTH_DEVICE):
-                    self._write_size(element, RevitParamNames.AUDYTOR_LENGTH,
-                                     data.equipment_len, is_length=True)
+                # Код Audytor и размер могут изменить положение коннекторов в семействе.
+                if not self._write_geometry(element, data):
+                    continue
 
-                # 3. Мощность
+                # Мощность записываем после успешного обновления геометрии.
                 old_power = element.GetParamValue(RevitParamNames.POWER) or 0
                 new_power = UnitConverter.to_watts(data.real_power)
                 if abs(old_power - new_power) > EPSILON:
@@ -443,7 +430,7 @@ class EquipmentDataCache:
                         "new_value": new_power
                     })
 
-            # Обработка клапанов
+            # Настройку из расчёта записываем для прибора или клапана.
             if setting is not None:
                 old_setting = element.GetParamValue(RevitParamNames.SETTING) or 0
                 if abs(old_setting - setting) > EPSILON:
@@ -454,6 +441,100 @@ class EquipmentDataCache:
                         "old_value": old_setting,
                         "new_value": setting
                     })
+
+    def _write_geometry(self, element, data):
+        """Записывает код и размер с сохранением позиции одного трубного коннектора."""
+        manager = self._connector_manager(element)
+        pipe_ends = [
+            connector for connector in manager.Connectors
+            if connector.Domain == Domain.DomainPiping
+            and connector.ConnectorType == ConnectorType.End
+        ] if manager is not None else []
+        if not pipe_ends:
+            self._write_geometry_parameters(element, data)
+            return True
+
+        # Подключённый коннектор имеет приоритет. Среди равных выбираем меньший ID.
+        anchor = min(pipe_ends, key=lambda connector: (not connector.IsConnected, connector.Id))
+        connector_id, original_position = anchor.Id, anchor.Origin
+        first_change = len(self._changes)
+        # Подтранзакция позволяет откатить код, размер и перенос одного прибора.
+        with SubTransaction(element.Document) as transaction:
+            if transaction.Start() != TransactionStatus.Started:
+                raise RuntimeError(u'Не удалось начать изменение геометрии прибора.')
+            try:
+                self._write_geometry_parameters(element, data)
+                reason = None
+                # Пересчитываем положение только при изменении кода или размера.
+                if len(self._changes) != first_change:
+                    reason = self._restore_connector_position(element, connector_id, original_position)
+                if reason is None:
+                    if transaction.Commit() == TransactionStatus.Committed:
+                        return True
+                    reason = u'Revit отклонил изменение геометрии.'
+            finally:
+                if transaction.GetStatus() == TransactionStatus.Started:
+                    transaction.RollBack()
+                if transaction.GetStatus() != TransactionStatus.Committed:
+                    # Отчёт должен содержать только принятые изменения параметров.
+                    del self._changes[first_change:]
+
+        print(u'Прибор {0} пропущен. {1}'.format(element.Id, reason))
+        return False
+
+    @staticmethod
+    def _connector_manager(element):
+        mep_model = element.MEPModel
+        return mep_model.ConnectorManager if mep_model is not None else None
+
+    def _restore_connector_position(self, element, connector_id, original_position):
+        """Смещает прибор на разницу между исходной и новой точками коннектора."""
+        document = element.Document
+        # После пересчёта геометрии читаем координаты того же коннектора по ID.
+        document.Regenerate()
+        manager = self._connector_manager(element)
+        anchor = manager.Lookup(connector_id) if manager is not None else None
+        if anchor is None:
+            return u'Опорный коннектор исчез после изменения размера.'
+
+        offset = original_position - anchor.Origin
+        tolerance = UnitConverter.from_millimeters(CONNECTOR_POSITION_TOLERANCE_MM)
+        if offset.GetLength() <= tolerance:
+            return None
+
+        try:
+            ElementTransformUtils.MoveElement(document, element.Id, offset)
+        except (RevitArgumentException, RevitInvalidOperationException) as error:
+            return u'Не удалось вернуть коннектор в исходную точку. {0}'.format(error)
+
+        # Проверяем итоговую координату после того, как Revit применил ограничения.
+        document.Regenerate()
+        manager = self._connector_manager(element)
+        anchor = manager.Lookup(connector_id) if manager is not None else None
+        if anchor is None or anchor.Origin.DistanceTo(original_position) > tolerance:
+            return u'Коннектор не вернулся в исходную точку.'
+        return None
+
+    def _write_geometry_parameters(self, element, data):
+        """Пишет код Audytor, количество секций или длину в параметры экземпляра."""
+        if element.IsExistsParam(RevitParamNames.CODE):
+            old_code = str(element.GetParamValue(RevitParamNames.CODE) or "")
+            new_code = str(data.code or "")
+            if old_code != new_code:
+                element.SetParamValue(RevitParamNames.CODE, new_code)
+                self._changes.append({
+                    "element_id": element.Id,
+                    "param_name": RevitParamNames.CODE,
+                    "old_value": old_code,
+                    "new_value": new_code
+                })
+        # Флаги типоразмера определяют, какой параметр размера заполнять.
+        if self._type_flag_enabled(element, RevitParamNames.SECTIONAL_DEVICE):
+            self._write_size(element, RevitParamNames.SECTION_COUNT,
+                             data.section_count, is_length=False)
+        if self._type_flag_enabled(element, RevitParamNames.LENGTH_DEVICE):
+            self._write_size(element, RevitParamNames.AUDYTOR_LENGTH,
+                             data.equipment_len, is_length=True)
 
     @staticmethod
     def _type_flag_enabled(element, param_name):
