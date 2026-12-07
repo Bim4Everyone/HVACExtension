@@ -62,7 +62,9 @@ def process_new_position(family_symbol, rows_number):
             group=new_group,
             smr_block=parent_block,
             smr_section=parent_section,
-            smr_floor=parent_floor
+            smr_floor=parent_floor,
+            created_phase_id=element.CreatedPhaseId if element.HasPhases() else ElementId.InvalidElementId,
+            demolished_phase_id=element.DemolishedPhaseId if element.HasPhases() else ElementId.InvalidElementId
         )
 
         location = unmodeling_factory.update_location(location)
