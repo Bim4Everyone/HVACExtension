@@ -13,6 +13,7 @@ clr.ImportExtensions(dosymep.Revit)
 clr.ImportExtensions(dosymep.Bim4Everyone)
 
 import math
+import os
 import CalculatorClassLib
 import CrossTeeCalculator
 import TransitionElbowCalculator
@@ -269,7 +270,7 @@ def get_fittings_and_accessory(system_elements):
         list: Список фитингов и аксессуаров.
     """
     elements = []
-    for element in system_elements:
+    for element in sorted(system_elements, key=lambda e: e.UniqueId):
         editor_report.is_element_edited(element)
         if element.InAnyCategory([BuiltInCategory.OST_DuctFitting,
                                   BuiltInCategory.OST_DuctAccessory,
@@ -734,7 +735,7 @@ def prepare_section_elements(section):
         if not element.Category.IsId(BuiltInCategory.OST_DuctCurves):
             passed_elements.append(element_id)
         segment_elements.append(element)
-    segment_elements.sort(key=sort_key)
+    segment_elements.sort(key=lambda e: (sort_key(e), e.UniqueId))
     return segment_elements
 
 def form_raw_data_list(system, density, output):
@@ -777,6 +778,15 @@ def form_raw_data_list(system, density, output):
             output.linkify(element.Id)
         ]
         rounded_value = [round_floats(item) for item in value]
+        if '_snapshot_records' in globals():
+            _snapshot_records.append({
+                'section_number': section.Number,
+                'element_unique_id': element.UniqueId,
+                'element_id': element.Id.GetIdValue(),
+                'name': name, 'length_m': length, 'area_m2': real_size,
+                'flow_m3_h': flow, 'velocity_m_s': velocity,
+                'coefficient': coefficient, 'pressure_drop_pa': pressure_drop
+            })
         return rounded_value
 
     path_numbers = system.GetCriticalPathSectionNumbers()
@@ -846,6 +856,8 @@ def process_method_setup(selected_system):
     transition_elbow_calculator.get_critical_path(system)
 
     if len(calc_lib.critical_path_numbers) == 0:
+        if '_snapshot_records' in globals():
+            raise ValueError('Critical path not found')
         forms.alert(
             "Не найден диктующий путь, проверьте расчетность системы.",
             "Ошибка",
@@ -880,6 +892,17 @@ passed_elements = []
 @notification()
 @log_plugin(EXEC_PARAMS.command_name)
 def script_execute(plugin_logger):
+    snapshot_request = os.path.join(os.environ['LOCALAPPDATA'], 'HVACExtension',
+                                    'AerodynamicsSnapshots', 'export-request.json')
+    if (uidoc.Selection.GetElementIds().Count > 1 or globals().get('__shiftclick__', False)
+            or os.path.isfile(snapshot_request)):
+        import SystemSnapshot
+        try:
+            SystemSnapshot.export_selected(globals(), __file__)
+        except Exception:
+            import traceback
+            print(traceback.format_exc())
+        return
     if doc.IsFamilyDocument:
         forms.alert("Надстройка не предназначена для работы с семействами", "Ошибка", exitscript=True)
     

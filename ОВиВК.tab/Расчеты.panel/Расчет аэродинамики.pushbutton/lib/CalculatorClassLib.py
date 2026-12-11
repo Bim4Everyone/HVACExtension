@@ -80,7 +80,8 @@ class ConnectorData:
         """
         Определяет элемент, к которому подключен коннектор.
         """
-        for reference in self.connector_element.AllRefs:
+        for reference in sorted(self.connector_element.AllRefs,
+                                key=lambda c: (c.Owner.UniqueId, c.Id)):
             if reference.Owner.InAnyCategory([BuiltInCategory.OST_DuctCurves,
                                               BuiltInCategory.OST_DuctFitting,
                                               BuiltInCategory.OST_MechanicalEquipment,
@@ -303,7 +304,9 @@ class AerodinamicCoefficientCalculator(object):
                 # Для других категорий (трубы и гибкие воздуховоды) — добавляем все
                 connectors.extend(element.ConnectorManager.Connectors)
 
-        return connectors
+        # ConnectorSet не гарантирует порядок. Геометрический порядок служит
+        # только разрешением равнозначных вариантов, а не выбором формулы.
+        return sorted(connectors, key=lambda c: (c.Origin.X, c.Origin.Y, c.Origin.Z, c.Id))
 
     def remember_element_name(self, element, base_name, connector_data_elements, length=None, angle=None):
         """
@@ -318,7 +321,11 @@ class AerodinamicCoefficientCalculator(object):
         """
         # Собираем размеры
         size_parts = []
-        for c in connector_data_elements:
+        for c in sorted(connector_data_elements,
+                        key=lambda c: (c.connector_element.Origin.X,
+                                       c.connector_element.Origin.Y,
+                                       c.connector_element.Origin.Z,
+                                       c.connector_element.Id)):
             if c.radius:
                 size_parts.append(str(int(c.radius * 2)))
             else:
@@ -371,80 +378,40 @@ class AerodinamicCoefficientCalculator(object):
             input_connector, output_connector - вход и выход
         """
 
-        connector_data_instances = self.get_connector_data_instances(element)
-
-        # Для поиска входа-выхода нужны два коннектора, у решеток он один
+        connectors = self.get_connector_data_instances(element)
         if element.Category.IsId(BuiltInCategory.OST_DuctTerminal):
-            return connector_data_instances[0], connector_data_instances[0]
+            return connectors[0], connectors[0]
 
-        input_connector = None  # Первый на пути следования воздуха коннектор
-        output_connector = None  # Второй на пути следования воздуха коннектор
+        def geometry_key(c):
+            origin = c.connector_element.Origin
+            return origin.X, origin.Y, origin.Z, c.connector_element.Id
 
+        # У воздуховода расход может меняться из-за врезок. При равных
+        # расходах вход и выход всё равно должны быть разными концами.
         if element.Category.IsId(BuiltInCategory.OST_DuctCurves):
+            ranked = sorted(connectors, key=lambda c: (-c.flow, geometry_key(c)))
+            if len(ranked) < 2:
+                raise ValueError('Duct must have two end connectors')
             if self.system.SystemType == DuctSystemType.SupplyAir:
-                input_connector = max(connector_data_instances, key=lambda c: c.flow)
-                output_connector = min(connector_data_instances, key=lambda c: c.flow)
-            else:
-                input_connector = min(connector_data_instances, key=lambda c: c.flow)
-                output_connector = max(connector_data_instances, key=lambda c: c.flow)
+                return ranked[0], ranked[-1]
+            return ranked[-1], ranked[0]
 
-            return input_connector, output_connector
-
-        # Поиск по критическому пути в системе
-        passed_elements = []
+        # Направление задаёт сторону потока; сосед на диктующем пути имеет
+        # приоритет. Вне пути: больший расход, затем большее сечение.
+        # Геометрия разрешает только оставшиеся равнозначные варианты.
+        path_members = set()
         for number in self.critical_path_numbers:
-            section = self.system.GetSectionByNumber(number)
-            elements_ids = section.GetElementIds()
+            path_members.update(self.system.GetSectionByNumber(number).GetElementIds())
 
-            for connector_data in connector_data_instances:
-                if connector_data.connected_element is None:
-                    continue
+        def rank(c):
+            on_path = c.connected_element is not None and c.connected_element.Id in path_members
+            return (not on_path, -c.flow, -c.area, geometry_key(c))
 
-                if (connector_data.connected_element.Id in elements_ids and
-                        connector_data.connected_element.Id not in passed_elements):
-                    passed_elements.append(connector_data.connected_element.Id)
-
-                    if input_connector is None and connector_data.direction == FlowDirectionType.In:
-                        input_connector = connector_data
-                    else:
-                        output_connector = connector_data
-
-            if input_connector is not None and output_connector is not None:
-                break  # Нет смысла продолжать перебор сегментов, если нужный тройник уже обработан
-
-        # Для элементов которые не найдены на критическом пути все равно нужно проверить КМС. Проверяем ориентировочно,
-        # по направлением коннекторов
-        flow_connectors = []  # Коннекторы, которые участвуют в поиске max flow
-        if input_connector is None or output_connector is None:
-            for connector_data in connector_data_instances:
-                if self.system.SystemType == DuctSystemType.SupplyAir:
-                    if connector_data.direction == FlowDirectionType.In:
-                        input_connector = connector_data
-                    else:
-                        # Добавляем все Out, чтоб потом выбрать с максимальным расходом
-                        flow_connectors.append(connector_data)
-
-                if self.system.SystemType == DuctSystemType.ExhaustAir or self.system.SystemType == DuctSystemType.ReturnAir:
-                    if connector_data.direction == FlowDirectionType.Out:
-                        output_connector = connector_data
-                    else:
-                        # Добавляем все In, чтоб потом выбрать с максимальным расходом
-                        flow_connectors.append(connector_data)
-
-            # Если мы ищем output для SupplyAir, выбираем коннектор с максимальным flow
-            if self.system.SystemType == DuctSystemType.SupplyAir:
-                output_connector = max(flow_connectors, key=lambda c: c.flow)
-            # Если мы ищем input для ExhaustAir/ReturnAir, выбираем коннектор с максимальным flow
-            elif self.system.SystemType in [DuctSystemType.ExhaustAir, DuctSystemType.ReturnAir]:
-                input_connector = max(flow_connectors, key=lambda c: c.flow)
-
-        if input_connector is None or output_connector is None:
-            forms.alert(
-                "Не найден вход-выход в элемент. " + str(element.Id),
-                "Ошибка",
-                exitscript=True)
-
-        return input_connector, output_connector
+        inputs = [c for c in connectors if c.flow > 0 and c.direction == FlowDirectionType.In]
+        outputs = [c for c in connectors if c.flow > 0 and c.direction == FlowDirectionType.Out]
+        if not inputs or not outputs:
+            raise ValueError('Cannot find active inlet/outlet for element {0}'.format(element.Id.GetIdValue()))
+        return min(inputs, key=rank), min(outputs, key=rank)
 
     def get_element_sections_flows(self, element, return_terminal_flow = True):
         """

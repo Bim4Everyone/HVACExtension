@@ -706,9 +706,13 @@ class CrossTeeCoefficientCalculator(CalculatorClassLib.AerodinamicCoefficientCal
                 pass_connector = next((c for c in connector_data_instances if c.flow == 0), None)
                 non_zero_connectors = sorted(
                     (c for c in connector_data_instances if c.flow > 0),
-                    key=lambda c: c.area,
-                    reverse=True
+                    key=lambda c: (-c.area,
+                                   c.direction != (FlowDirectionType.In if self.system_is_supply else FlowDirectionType.Out),
+                                   c.connector_element.Origin.X, c.connector_element.Origin.Y,
+                                   c.connector_element.Origin.Z, c.connector_element.Id)
                 )
+                if len(non_zero_connectors) != 2:
+                    raise ValueError('Tee with a closed branch must have two active connectors')
                 body_connector, branch_connector = non_zero_connectors[:2]
             else:
                 body_connector = max(connector_data_instances, key=lambda c: c.flow)
@@ -723,7 +727,20 @@ class CrossTeeCoefficientCalculator(CalculatorClassLib.AerodinamicCoefficientCal
 
             # Предустановка имени тройника
             tee_name = None
-            is_supply = self.system_is_supply
+            # Местное разделение/слияние задаётся направлением потока ствола.
+            # Классификация всей системы может не совпадать с направлением
+            # конкретного тройника (например, на стороне выброса вентилятора).
+            if has_zero_flow:
+                # Два активных конца не образуют разделение/слияние.
+                # Сохраняем прежнюю расчётную модель закрытой ветви по типу
+                # системы; направление произвольно выбранного ствола её не меняет.
+                is_supply = self.system_is_supply
+            elif body_connector.direction == FlowDirectionType.In:
+                is_supply = True
+            elif body_connector.direction == FlowDirectionType.Out:
+                is_supply = False
+            else:
+                is_supply = self.system_is_supply
             is_exhaust = not is_supply
             pass_is_zero = pass_connector is None or pass_connector.flow == 0
 
@@ -733,7 +750,7 @@ class CrossTeeCoefficientCalculator(CalculatorClassLib.AerodinamicCoefficientCal
                 tee_name = self.TEE_EXHAUST_MERGER_NAME
 
             if pass_connector is None and other_connectors:
-                branch_connector = max(connector_data_instances, key=lambda c: c.flow)
+                branch_connector = max(other_connectors, key=lambda c: c.flow)
                 pass_connector = next(c for c in other_connectors if c != branch_connector)
             elif branch_connector is None and other_connectors:
                 branch_connector = next(c for c in other_connectors if c != pass_connector)
@@ -756,7 +773,7 @@ class CrossTeeCoefficientCalculator(CalculatorClassLib.AerodinamicCoefficientCal
                     if pass_id == output_id:
                         tee_name = self.TEE_SUPPLY_PASS_NAME
                     elif branch_id == output_id:
-                        tee_name = self.TEE_EXHAUST_BRANCH_RECT_NAME if is_rect else self.TEE_EXHAUST_BRANCH_ROUND_NAME
+                        tee_name = self.TEE_SUPPLY_BRANCH_RECT_NAME if is_rect else self.TEE_SUPPLY_BRANCH_ROUND_NAME
                 else:
                     if pass_id == input_id:
                         tee_name = self.TEE_EXHAUST_PASS_RECT_NAME if is_rect else self.TEE_EXHAUST_PASS_ROUND_NAME
@@ -765,9 +782,17 @@ class CrossTeeCoefficientCalculator(CalculatorClassLib.AerodinamicCoefficientCal
 
             return tee_name, Lc, Lp, Lo, fc, fp, fo
 
-        connector_data_instances = self.get_connector_data_instances(element)
+        connector_data_instances = sorted(self.get_connector_data_instances(element),
+            key=lambda c: (c.connector_element.Origin.X, c.connector_element.Origin.Y,
+                           c.connector_element.Origin.Z, c.connector_element.Id))
 
         tee_name, Lc, Lp, Lo, fc, fp, fo = get_tee_variables()
+
+        if tee_name is None:
+            raise ValueError('Unclassified tee {0}: system={1}, connectors={2}'.format(
+                element.Id.GetIdValue(), self.system.SystemType,
+                [(c.connector_element.Id, c.flow, str(c.direction), c.area)
+                 for c in connector_data_instances]))
 
         self.cross_tee_params[element.Id] = CalculatorClassLib.MulticonElementCharacteristic(Lo, Lc, Lp, fo, fc, fp, tee_name)
 
