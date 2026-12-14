@@ -4,15 +4,21 @@ import ast
 import io
 import json
 import pathlib
+import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'lib'))
+from calculation_inputs import CalculationInputPreparer
 
-SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'lib' / 'SystemSnapshot.py'
+SOURCE = ROOT / 'lib' / 'SystemSnapshot.py'
 tree = ast.parse(SOURCE.read_text(encoding='utf-8'))
 helpers = ast.Module(body=[node for node in tree.body
                           if isinstance(node, ast.FunctionDef)
-                          and node.name in ('write_json', 'fresh_calculators')], type_ignores=[])
+                          and node.name in ('write_json', 'fresh_calculation')], type_ignores=[])
 scope = {'io': io, 'json': json}
 exec(compile(helpers, str(SOURCE), 'exec'), scope)
 
@@ -28,33 +34,24 @@ class SnapshotTests(unittest.TestCase):
                 scope['write_json'](str(path), {'value': float('nan')})
             self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['value'], 1.25)
 
-    def test_calculators_do_not_share_inherited_caches(self):
-        class Calculator(object):
-            element_names = {'stale': 'old system'}
-            filtered = [42]
-
+    def test_each_snapshot_gets_a_fresh_calculation(self):
+        class Calculation(object):
             def __init__(self, *args):
-                pass
+                api = types.SimpleNamespace(system=None, system_is_supply=None,
+                                            critical_path_numbers=[])
+                self.inputs = CalculationInputPreparer(api)
 
-        class Child(Calculator):
-            flows = {'stale': 10}
-
-        class Module(object):
-            AerodinamicCoefficientCalculator = Calculator
-            CrossTeeCoefficientCalculator = Child
-            TransitionElbowCoefficientCalculator = Child
-
+        module = types.SimpleNamespace(AerodynamicsCalculation=Calculation)
         ns = dict.fromkeys(('doc', 'uidoc', 'view'))
-        ns.update(dict.fromkeys(('CalculatorClassLib', 'CrossTeeCalculator',
-                                 'TransitionElbowCalculator'), Module))
-        ns['EditorReport'] = object
-        scope['fresh_calculators'](ns)
-        ns['cross_tee_calculator'].element_names['new'] = 'system 1'
-        self.assertEqual(ns['transition_elbow_calculator'].element_names, {})
-        scope['fresh_calculators'](ns)
-        self.assertEqual(ns['cross_tee_calculator'].element_names, {})
-        self.assertEqual(ns['cross_tee_calculator'].flows, {})
-        self.assertEqual(Calculator.element_names, {'stale': 'old system'})
+        with mock.patch.dict(sys.modules, {'calculation': module}):
+            first = scope['fresh_calculation'](ns)
+            first.inputs.element_names['new'] = 'system 1'
+            second = scope['fresh_calculation'](ns)
+        self.assertIsNot(first, second)
+        self.assertEqual(second.inputs.element_names, {})
+        self.assertNotIn('element_names', CalculationInputPreparer.__dict__)
+        self.assertNotIn('cross_tee_params', CalculationInputPreparer.__dict__)
+        self.assertNotIn('tap_crosses_filtered', CalculationInputPreparer.__dict__)
 
 
 if __name__ == '__main__':

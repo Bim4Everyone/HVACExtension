@@ -1,6 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Локальные эталоны аэродинамики. Совместимо с IronPython 2.7 / Revit 2022."""
-import copy
+"""Локальные эталоны аэродинамики. Совместимо с IronPython 2.7 / Revit 2022.
+
+Экспорт сохраняет исходную сеть, ожидаемые результаты и фактически записанные параметры.
+Числа параметров, геометрия коннекторов, длины кривых и flow_internal остаются во внутренних
+единицах Revit; поля _m, _m2, _m3_h, _m_s, _pa и density_kg_m3 выражены в указанных единицах.
+
+Для каждой системы создается новый AerodynamicsCalculation. Все изменения объединяются
+TransactionGroup и откатываются после снятия output_network: JSON фиксирует результат записи,
+но проект пользователя остается без этих изменений.
+"""
+
 import datetime
 import hashlib
 import io
@@ -16,7 +25,17 @@ clr.ImportExtensions(dosymep.Bim4Everyone)
 
 
 def write_json(path, data):
-    # allow_nan=False: поврежденные числовые результаты не становятся эталоном.
+    # allow_nan=False: NaN и Infinity не должны незаметно стать числовым эталоном.
+    """Сохраняет данные в UTF-8 JSON с детерминированным порядком ключей.
+
+    Args:
+        path (str): Полный путь к создаваемому или перезаписываемому файлу.
+        data: Объект, сериализуемый стандартным json.dumps.
+
+    Returns:
+        None. allow_nan=False запрещает NaN и Infinity: поврежденные числа не должны стать
+        эталоном. sort_keys и indent облегчают сравнение снимков.
+    """
     text = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2,
                       allow_nan=False)
     with io.open(path, 'w', encoding='utf-8') as stream:
@@ -24,6 +43,16 @@ def write_json(path, data):
 
 
 def code_metadata(script_path):
+    """Собирает хэши исходников и идентификаторы текущей ревизии Git.
+
+    Args:
+        script_path (str): Путь к script.py; каталог lib сканируется рядом с ним.
+
+    Returns:
+        dict: SHA-256 script.py и каждого lib/*.py, а также code_commit и code_branch.
+        Хэши описывают фактически экспортируемый рабочий код, включая незакоммиченные правки;
+        невозможность определить Git-ревизию считается ошибкой экспорта.
+    """
     folder = os.path.dirname(script_path)
     paths = [script_path] + [os.path.join(folder, 'lib', name)
                             for name in sorted(os.listdir(os.path.join(folder, 'lib')))
@@ -46,11 +75,29 @@ def code_metadata(script_path):
 
 
 def identity(element):
+    """Возвращает стабильную и числовую идентичность элемента Revit.
+
+    Args:
+        element (Element): Элемент модели.
+
+    Returns:
+        dict: UniqueId в unique_id и целочисленный ElementId в element_id.
+    """
     return {'unique_id': element.UniqueId, 'element_id': element.Id.GetIdValue()}
 
 
 def parameters(element):
-    """Исходные значения в единицах Revit; не зависят от форматирования проекта."""
+    """Сохраняет исходные значения параметров в единицах Revit без форматирования проекта.
+
+    Args:
+        element (Element): Экземпляр, тип или система Revit.
+
+    Returns:
+        list[dict]: Параметры, отсортированные по Id и имени. Double, Integer, ElementId и
+        String читаются соответствующим методом As*; отсутствующее значение записывается None.
+        Для общего параметра сохраняется GUID. AsValueString не используется, поэтому результат
+        не зависит от настроек отображения единиц.
+    """
     result = []
     for param in element.Parameters:
         item = {'id': param.Id.GetIdValue(), 'name': param.Definition.Name,
@@ -75,13 +122,32 @@ def parameters(element):
 
 
 def xyz(point):
+    """Преобразует точку или вектор Revit в список трех координат.
+
+    Args:
+        point (XYZ): Точка или базисный вектор.
+
+    Returns:
+        list[float]: [X, Y, Z] во внутренних единицах точки либо в компонентах вектора.
+    """
     return [point.X, point.Y, point.Z]
 
 
 def connector_data(connector):
+    """Сохраняет свойства коннектора и его ссылки на соседние элементы.
+
+    Args:
+        connector (Connector): Коннектор элемента сети.
+
+    Returns:
+        dict: Идентификатор, домен, тип, доступные свойства и отсортированные references.
+        Origin, Radius, Width, Height и Flow остаются во внутренних единицах Revit, Angle — в
+        радианах API. Ошибки свойств попадают в unavailable, чтобы один логический или не-HVAC
+        коннектор не отменял экспорт всей сети.
+    """
     result = {'id': connector.Id, 'domain': str(connector.Domain),
               'connector_type': str(connector.ConnectorType)}
-    # Некоторые свойства недоступны для логических и не-HVAC коннекторов.
+    # Логические и не-HVAC коннекторы могут не иметь части свойств; ошибки сохраняем поименно.
     unavailable = {}
     for name in ['Origin', 'Direction', 'Shape', 'Flow', 'Angle',
                  'Radius', 'Width', 'Height', 'CoordinateSystem']:
@@ -105,6 +171,17 @@ def connector_data(connector):
 
 
 def network_snapshot(ns, system):
+    """Снимает элементы, типы, параметры, коннекторы и геометрию сети.
+
+    Args:
+        ns (dict): Глобальное пространство команды с активным doc.
+        system (MechanicalSystem): Экспортируемая система.
+
+    Returns:
+        dict: Детерминированно отсортированные элементы, уникальные типы и параметры системы.
+        BaseEquipment добавляется, если его нет в DuctNetwork. Длины и Tessellate сохраняются
+        во внутренних единицах Revit; типы дедуплицируются по UniqueId.
+    """
     doc = ns['doc']
     elements = list(system.DuctNetwork)
     if system.BaseEquipment is not None and all(e.Id != system.BaseEquipment.Id for e in elements):
@@ -136,66 +213,97 @@ def network_snapshot(ns, system):
             'system_type_parameters': parameters(doc.GetElement(system.GetTypeId()))}
 
 
-def fresh_calculators(ns):
-    for key, cls in [('calc_lib', ns['CalculatorClassLib'].AerodinamicCoefficientCalculator),
-                     ('cross_tee_calculator', ns['CrossTeeCalculator'].CrossTeeCoefficientCalculator),
-                     ('transition_elbow_calculator', ns['TransitionElbowCalculator'].TransitionElbowCoefficientCalculator)]:
-        instance = cls(ns['doc'], ns['uidoc'], ns['view'])
-        # Старые калькуляторы содержат изменяемые коллекции в атрибутах классов.
-        # Локальные копии исключают перенос состояния между системами.
-        for base in reversed(cls.__mro__):
-            for name, value in vars(base).items():
-                if isinstance(value, (dict, list, set)):
-                    setattr(instance, name, type(value)())
-        ns[key] = instance
-    ns['editor_report'] = ns['EditorReport']()
-    ns['passed_elements'] = []
-    ns['fitting_and_terminal_coefficient_cash'] = {}
-    ns['_snapshot_records'] = []
+def fresh_calculation(ns):
+    """Создает новый расчетный объект для одной экспортируемой системы.
+
+    Args:
+        ns (dict): Глобальное пространство команды с doc, uidoc и view.
+
+    Returns:
+        AerodynamicsCalculation: Новый объект, также сохраненный в ns['calculation']. Новые
+        RevitIO и CalculationInputPreparer исключают перенос кэшей между системами.
+    """
+    from calculation import AerodynamicsCalculation
+    ns['calculation'] = AerodynamicsCalculation(ns['doc'], ns['uidoc'], ns['view'])
+    return ns['calculation']
 
 
 class PlainOutput(object):
+    """Минимальная замена окна pyRevit для машиночитаемого снимка.
+    """
     def linkify(self, element_id):
+        """Возвращает числовой Id вместо интерактивной ссылки на элемент.
+
+        Args:
+            element_id (ElementId): Идентификатор элемента Revit.
+
+        Returns:
+            str: Decimal Id; в JSON-снимке не требуется разметка ссылок pyRevit.
+        """
         return str(element_id.GetIdValue())
 
 
 def calculate_snapshot(ns, system):
-    from Autodesk.Revit.DB import UnitUtils, UnitTypeId
-    selected = ns['SelectedSystem'](system.Name, system.DuctNetwork, system)
-    # Проверка поддерживаемых форм выполняется до изменения модели.
+    """Выполняет расчет внутри открытой группы транзакций и собирает expected.
+
+    Args:
+        ns (dict): Глобальное пространство команды с doc и свежим calculation.
+        system (MechanicalSystem): Экспортируемая система.
+
+    Returns:
+        dict: Плотность в кг/м3, исходный порядок номеров критического пути, секции с
+        flow_internal, КМС, точные element_results, отчет и два итога в Па. После run система
+        читается повторно, поскольку транзакции метода и коэффициентов обновили секции. Сам метод
+        не откатывает изменения — это обязанность export_selected.
+    """
+    from revit_io import SelectedSystem
+    calculation = ns['calculation']
+    selected = SelectedSystem(system.Name, system.DuctNetwork, system)
     for element in selected.elements:
-        for connector in ns['calc_lib'].get_connectors(element):
+        for connector in calculation.io.get_connectors(element):
             if str(connector.Shape) == 'Oval':
                 raise ValueError('Oval connectors are not supported')
-    ns['setup_params']()
-    if ns['get_loss_methods']() is None:
-        raise ValueError('Specified coefficient calculation server not found')
-    ns['process_method_setup'](selected)
+    result = calculation.run(selected, PlainOutput(), snapshot_mode=True)
     system = ns['doc'].GetElement(system.Id)
-    settings = ns['DuctSettings'].GetDuctSettings(ns['doc'])
-    density = UnitUtils.ConvertFromInternalUnits(settings.AirDensity, UnitTypeId.KilogramsPerCubicMeter)
-    raw = ns['form_raw_data_list'](system, density, PlainOutput())
-    report = ns['prepare_data_to_demonstration'](copy.deepcopy(raw))
     coefficients = []
-    for element_id, value in ns['fitting_and_terminal_coefficient_cash'].items():
+    for element_id, value in result.coefficients.items():
         item = identity(ns['doc'].GetElement(element_id))
         item['coefficient'] = value
         coefficients.append(item)
     sections = []
-    for index in ns['calc_lib'].section_indexes:
+    for index in result.api.section_indexes:
         section = system.GetSectionByIndex(index)
         sections.append({'index': index, 'number': section.Number, 'flow_internal': section.Flow,
                          'element_unique_ids': sorted(ns['doc'].GetElement(i).UniqueId for i in section.GetElementIds())})
-    return {'density_kg_m3': density,
+    return {'density_kg_m3': result.density_kg_m3,
             'critical_path_section_numbers': list(system.GetCriticalPathSectionNumbers()),
             'sections': sections,
             'coefficients': sorted(coefficients, key=lambda c: c['unique_id']),
-            'element_results': ns['_snapshot_records'], 'report': report,
-            'total_pa': float(report[-2][8]), 'total_with_reserve_pa': float(report[-1][8])}
+            'element_results': result.snapshot_records,
+            'report': result.display_data,
+            'total_pa': result.total_pa,
+            'total_with_reserve_pa': result.total_with_reserve_pa}
 
 
 def export_selected(ns, script_path):
+    """Экспортирует выбранные системы в отдельный каталог локальных JSON-эталонов.
+
+    Args:
+        ns (dict): Глобальное пространство script.py с doc, uidoc, forms и script.
+        script_path (str): Путь к script.py для фиксации исходников и Git-ревизии.
+
+    Returns:
+        None. До изменения модели сохраняются input и плотность во внутренних единицах. Затем
+        TransactionGroup охватывает расчет, output_network читается до RollBack, а файл системы
+        записывается после отката. Ошибка одной системы откатывает ее незавершенную группу,
+        попадает в manifest.json и не мешает обработать остальные системы.
+
+        Необязательный export-request.json ограничивает пакет положительным max_systems и
+        удаляется после чтения. Итоговый manifest содержит статус каждой системы и путь к файлу
+        либо трассировку ошибки.
+    """
     from Autodesk.Revit.DB import TransactionGroup, BuiltInCategory
+    from Autodesk.Revit.DB.Mechanical import DuctSettings
     doc, uidoc = ns['doc'], ns['uidoc']
     ids = list(uidoc.Selection.GetElementIds())
     systems = [doc.GetElement(i) for i in ids]
@@ -236,34 +344,36 @@ def export_selected(ns, script_path):
         manifest['systems'].append(status)
         group = TransactionGroup(doc, u'BIM: Снимок аэродинамики (откат)')
         try:
-            fresh_calculators(ns)
+            fresh_calculation(ns)
             snapshot = {'schema_version': 1, 'system': dict(status), 'system_type': str(system.SystemType)}
             status['stage'] = 'input'
             write_json(os.path.join(folder, 'manifest.json'), manifest)
             snapshot['input'] = network_snapshot(ns, system)
-            settings = ns['DuctSettings'].GetDuctSettings(doc)
+            settings = DuctSettings.GetDuctSettings(doc)
             snapshot['input']['air_density_internal'] = settings.AirDensity
             status['stage'] = 'calculation'
             write_json(os.path.join(folder, 'manifest.json'), manifest)
+            # Input снимается до Start; все записи расчета входят только в эту группу.
             group.Start()
             snapshot['expected'] = calculate_snapshot(ns, system)
-            # Снимок записанных параметров также является частью результата команды.
+            # Output читается до отката: после RollBack записанных параметров уже не будет.
             snapshot['output_network'] = network_snapshot(ns, doc.GetElement(system.Id))
             status['stage'] = 'rollback'
             write_json(os.path.join(folder, 'manifest.json'), manifest)
+            # Откат убирает изменения проекта, но собранные expected и output_network сохраняются.
             group.RollBack()
             filename = str(status['element_id']) + '.json'
             write_json(os.path.join(folder, filename), snapshot)
             status.update({'status': 'ok', 'file': filename})
         except Exception:
             if group.HasStarted() and not group.HasEnded():
+                # При ошибке незавершенная группа тоже откатывается, чтобы не оставить часть записей.
                 group.RollBack()
             status.update({'status': 'failed', 'error': traceback.format_exc()})
         finally:
             group.Dispose()
         write_json(os.path.join(folder, 'manifest.json'), manifest)
         print(u'{}/{}: {} — {}'.format(index + 1, len(systems), status['name'], status['status']))
-    ns.pop('_snapshot_records', None)
     successful = sum(s['status'] == 'ok' for s in manifest['systems'])
     manifest['status'] = 'completed' if successful == len(systems) else 'completed_with_errors'
     write_json(os.path.join(folder, 'manifest.json'), manifest)

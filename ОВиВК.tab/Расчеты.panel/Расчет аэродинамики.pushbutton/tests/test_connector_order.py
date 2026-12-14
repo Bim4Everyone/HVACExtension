@@ -1,30 +1,20 @@
 # -*- coding: utf-8 -*-
 """Перестановки одинаковой сети проверяются реальными методами расчёта."""
-import ast
 import itertools
-import math
 from pathlib import Path
+import sys
 from types import SimpleNamespace as Obj
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / 'lib' / 'CrossTeeCalculator.py'
-base = next(n for n in ast.parse(SOURCE.with_name('CalculatorClassLib.py').read_text(encoding='utf-8-sig')).body
-            if isinstance(n, ast.ClassDef) and n.name == 'AerodinamicCoefficientCalculator')
-base.bases = []
-base.body = [n for n in base.body if
-             (isinstance(n, ast.FunctionDef) and n.name in ('find_input_output_connector', 'remember_element_name'))
-             or (isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str))]
-cls = next(n for n in ast.parse(SOURCE.read_text(encoding='utf-8-sig')).body
-           if isinstance(n, ast.ClassDef) and n.name == 'CrossTeeCoefficientCalculator')
-cls.bases = [ast.Name(id=base.name, ctx=ast.Load())]
-cls.body = [n for n in cls.body if isinstance(n, ast.FunctionDef)
-            and n.name in ('get_tee_coefficient', '__calculate_coefficient')]
-ns = {'math': math, 'FlowDirectionType': Obj(In='In', Out='Out'),
-      'DuctSystemType': Obj(SupplyAir='SupplyAir'),
-      'BuiltInCategory': Obj(OST_DuctTerminal=1, OST_DuctCurves=2),
-      'CalculatorClassLib': Obj(MulticonElementCharacteristic=lambda *args: args)}
-exec(compile(ast.fix_missing_locations(ast.Module(body=[base, cls], type_ignores=[])), str(SOURCE), 'exec'), ns)
-Calculator = ns[cls.name]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from calculation_inputs import CalculationInputPreparer
+
+
+def make_api():
+    return Obj(system=None, system_is_supply=None, critical_path_numbers=[],
+               flow_directions=Obj(In='In', Out='Out'),
+               duct_system_types=Obj(SupplyAir='SupplyAir'),
+               categories=Obj(OST_DuctTerminal=1, OST_DuctCurves=2))
 
 
 class ConnectorOrderTests(unittest.TestCase):
@@ -33,16 +23,14 @@ class ConnectorOrderTests(unittest.TestCase):
                      flow=q, direction=d, area=a, connected_element=Obj(Id=i),
                      radius=None, width=a, height=1)
                  for i, q, d, a in specs]
-        calc = Calculator()
+        calc = CalculationInputPreparer(make_api())
         calc.system_is_supply = supply
         calc.system = Obj(SystemType='SupplyAir' if supply else 'ExhaustAir',
                           GetSectionByNumber=lambda n: Obj(GetElementIds=lambda: [1, path_side]))
         calc.critical_path_numbers = [1] if path_side else []
-        calc.cross_tee_params = {}
-        calc.element_names = {}
         calc.get_connector_data_instances = lambda e: [items[i] for i in order]
         calc.is_rectangular = lambda c: True
-        calc._CrossTeeCoefficientCalculator__get_angle_between_connectors = (
+        calc._get_angle_between_connectors = (
             lambda e, b, c: 180 if c.connector_element.Id == 2 and not y_tee else 90)
         element = Obj(Id=42, Category=Obj(IsId=lambda category: False))
         coefficient = calc.get_tee_coefficient(element)
@@ -51,7 +39,14 @@ class ConnectorOrderTests(unittest.TestCase):
     def assert_permutations(self, specs, supply, **kwargs):
         outcomes = [self.run_case(specs, supply, order, **kwargs)
                     for order in itertools.permutations(range(3))]
-        self.assertTrue(all(result == outcomes[0] for result in outcomes))
+
+        def comparable(result):
+            params = result[2]
+            values = (params.Lo, params.Lc, params.Lp, params.fo,
+                      params.fc, params.fp, params.name)
+            return result[0], result[1], values
+
+        self.assertTrue(all(comparable(result) == comparable(outcomes[0]) for result in outcomes))
         return outcomes[0]
 
     def test_closed_equal_area_supply_and_exhaust(self):
@@ -78,16 +73,15 @@ class ConnectorOrderTests(unittest.TestCase):
     def test_y_tee_does_not_use_body_as_branch(self):
         result = self.assert_permutations([(1, 2000, 'In', .08), (2, 1200, 'Out', .08),
                                            (3, 800, 'Out', .04)], True, y_tee=True)
-        # MulticonElementCharacteristic: Lo, Lc, Lp, fo, fc, fp, name.
-        lo, lc, lp = result[2][:3]
-        self.assertEqual(lo + lp, lc)
-        self.assertLess(lo, lc)
+        params = result[2]
+        self.assertEqual(params.Lo + params.Lp, params.Lc)
+        self.assertLess(params.Lo, params.Lc)
 
     def test_equal_duct_flows_have_distinct_repeatable_ends(self):
         items = [Obj(flow=100, connector_element=Obj(Id=i, Origin=Obj(X=i, Y=0, Z=0)))
                  for i in (1, 2)]
         for order in itertools.permutations(items):
-            calc = Calculator()
+            calc = CalculationInputPreparer(make_api())
             calc.system = Obj(SystemType='SupplyAir')
             calc.get_connector_data_instances = lambda e: list(order)
             element = Obj(Category=Obj(IsId=lambda category: category == 2))
