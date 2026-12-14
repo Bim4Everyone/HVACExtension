@@ -316,7 +316,7 @@
       "AssignedElementIds": [],
       "NumberRounding": 1,
       "NoteRounding": 1,
-      "ConfigName": "Хомут + шпилька(Трубы ПП и ПВХ, SML)",
+      "ConfigName": "Хомут + шпилька(Трубы ПП и ПВХ, SML, крепление всех труб)",
       "Unit": "кг",
       "ValueFormula": "ProjectStock * Length_m * (\n  OutDiameter_mm < 31 ? 0 :\n  OutDiameter_mm == 32 ? 0.7116 :\n  OutDiameter_mm <= 40 ? 0.7316 :\n  OutDiameter_mm <= 50 ? 1.8256 :\n  OutDiameter_mm <= 75 ? 1.4260 :\n  OutDiameter_mm <= 90 ? 1.7138 :\n  OutDiameter_mm <= 110 ? 2.1927 :\n  OutDiameter_mm <= 125 ? 2.8720 :\n  OutDiameter_mm <= 160 ? 2.8256 :\n  2.7320\n)"
     },
@@ -367,6 +367,22 @@
       "AssignedElementIds": [],
       "NumberRounding": 1,
       "NoteRounding": 1
+    },
+    "config_026": {
+      "Category": "-2008044",
+      "Group": "99_Крепления",
+      "Name": "Металлические крепления для трубопроводов",
+      "Mark": "",
+      "Code": "",
+      "Creator": "",
+      "NoteValue": "",
+      "NoteFormat": "",
+      "AssignedElementIds": [],
+      "NumberRounding": 1,
+      "NoteRounding": 1,
+      "ConfigName": "Хомут + шпилька(Трубы ПП, крепление только стояков)",
+      "Unit": "кг",
+      "ValueFormula": "IsVertical ? 1.10 * (\n  OutDiameter_mm < 19 ? 0 :\n  OutDiameter_mm <= 21 ? Floor(Length_m / 0.600) * 0.1163 :\n  OutDiameter_mm <= 26 ? Floor(Length_m / 0.700) * 0.1163 :\n  OutDiameter_mm <= 33 ? Floor(Length_m / 0.800) * 0.1273 :\n  OutDiameter_mm <= 41 ? Floor(Length_m / 0.900) * 0.1353 :\n  0\n) : 0"
     }
   },
   "UnmodelingSettings": {
