@@ -382,7 +382,7 @@
       "NoteRounding": 1,
       "ConfigName": "Хомут + шпилька(Трубы ПП, крепление только стояков)",
       "Unit": "кг",
-      "ValueFormula": "IsVertical ? Length_m * 1.10 * (\n  OutDiameter_mm < 19 ? 0 :\n  OutDiameter_mm <= 21 ? 0.1163 / 0.600 :\n  OutDiameter_mm <= 26 ? 0.1163 / 0.700 :\n  OutDiameter_mm <= 33 ? 0.1273 / 0.800 :\n  OutDiameter_mm <= 41 ? 0.1353 / 0.900 :\n  0\n) : 0"
+      "ValueFormula": "IsVertical ? 1.10 * (\n  OutDiameter_mm < 19 ? 0 :\n  OutDiameter_mm <= 21 ? Floor(Length_m / 0.600) * 0.1163 :\n  OutDiameter_mm <= 26 ? Floor(Length_m / 0.700) * 0.1163 :\n  OutDiameter_mm <= 33 ? Floor(Length_m / 0.800) * 0.1273 :\n  OutDiameter_mm <= 41 ? Floor(Length_m / 0.900) * 0.1353 :\n  0\n) : 0"
     }
   },
   "UnmodelingSettings": {
