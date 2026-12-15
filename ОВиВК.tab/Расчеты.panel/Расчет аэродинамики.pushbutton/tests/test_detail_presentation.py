@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 
@@ -51,6 +52,37 @@ class DetailPresentationTests(unittest.TestCase):
 
     def details(self):
         return report_window.format_element_details(self.trace.elements[123])
+
+    def test_details_truncate_decimal_digits_without_changing_trace(self):
+        substitution = 'ζ = -1.23499 + 0,70799999999999996 = -0.52699'
+        self.trace.record('Потери давления', 'ζ = a + b', substitution, [
+            {'symbol': 'a', 'value': -1.23499, 'unit': '', 'description': 'Значение'}
+        ], -0.52699)
+        self.trace.set_values(length_m=1.23499)
+
+        text = self.details()
+
+        self.assertIn('Длина: 1.234 м', text)
+        self.assertIn('Подстановка: ζ = -1.234 + 0,708 = -0.526', text)
+        self.assertIn('a = -1.234', text)
+        self.assertEqual(self.trace.elements[123]['formulas'][0]['substitution'], substitution)
+
+    def test_lookup_truncates_numbers_before_aligning_columns(self):
+        lookup = {'column_headers': ['1,23499', '2'], 'row_headers': ['0.43199', '1'],
+                  'rows': [[0.12399, 2.98799], [0.2, 0.04]], 'selected_row': 0, 'selected_column': 0}
+        lines = report_window.format_lookup_table(lookup)
+
+        self.assertIn('1,234', lines[0])
+        self.assertIn('0.431 | ▶[0.123] | 2.987', lines[2])
+        self.assertEqual(lines[0].rindex('|'), lines[2].rindex('|'))
+
+    def test_truncation_accepts_current_culture_decimal_separator(self):
+        def localized_format(value, spec):
+            return format(value, spec).replace('.', ',')
+
+        with mock.patch.object(report_window, 'format', localized_format, create=True):
+            self.assertEqual(report_window._truncate_decimals('0,03750000000000001'), '0,037')
+            self.assertEqual(report_window._truncate_decimals('0,03750000000000000'), '0,037')
 
     def test_formula_precedes_substitution_and_variables(self):
         formulas.call_with_trace(

@@ -132,6 +132,11 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="LineHeight" Value="17"/>
         </Style>
+        <Style x:Key="ElementIdCellStyle" TargetType="TextBlock" BasedOn="{StaticResource ElementNameCellStyle}">
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="ToolTip" Value="{Binding ElementId}"/>
+        </Style>
         <Style x:Key="DetailHeadingStyle" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
@@ -192,8 +197,11 @@
                         <TextBlock x:Name="ReservedPressureText" Text="—" FontSize="18" FontWeight="SemiBold"/>
                     </StackPanel>
                 </StackPanel>
-                <Button Grid.Column="2" x:Name="CloseButton" Content="Закрыть"
-                        Style="{StaticResource BaseButtonStyle}"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="ExportButton" Content="Экспорт в Excel" Margin="0,0,8,0"
+                            Style="{StaticResource BaseButtonStyle}"/>
+                    <Button x:Name="CloseButton" Content="Закрыть" Style="{StaticResource BaseButtonStyle}"/>
+                </StackPanel>
             </Grid>
         </Border>
 
@@ -239,6 +247,10 @@
                 <DataGridTextColumn Header="Нарастающим итогом, Па" Width="1.35*" MinWidth="127"
                                     Binding="{Binding TotalPressureDrop}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
+                <DataGridTextColumn Header="ID элемента" Width="1.1*" MinWidth="105"
+                                    HeaderStyle="{StaticResource TextHeaderStyle}"
+                                    Binding="{Binding ElementId}"
+                                    ElementStyle="{StaticResource ElementIdCellStyle}"/>
             </DataGrid.Columns>
         </DataGrid>
 

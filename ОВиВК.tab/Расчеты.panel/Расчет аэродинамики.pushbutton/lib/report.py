@@ -139,6 +139,7 @@ def place_failed_rows(rows, row_element_ids, path_element_ids, failed_names):
     last_path_position = next((positions[item] for item in reversed(path_element_ids)
                                if item in positions), totals_start - 1)
     insertion_index = last_path_position + 1
+    section = rows[last_path_position][0] if positions else ''
     pending = dict(failed_names)
     insertions = {}
     # Идём с конца, чтобы поставить пропуск перед ближайшей следующей строкой
@@ -146,14 +147,15 @@ def place_failed_rows(rows, row_element_ids, path_element_ids, failed_names):
     for element_id in reversed(path_element_ids):
         if element_id in positions:
             insertion_index = positions[element_id]
+            section = rows[insertion_index][0]
         elif element_id in pending:
-            insertions.setdefault(insertion_index, []).append((element_id, pending.pop(element_id)))
+            insertions.setdefault(insertion_index, []).append((element_id, pending.pop(element_id), section))
     # Для ошибок вне диктующего пути позиции среди его элементов нет.
     end_insertions = insertions.setdefault(totals_start, [])
-    end_insertions[:0] = sorted(pending.items(), reverse=True)
+    end_insertions[:0] = [(item, pending[item], '') for item in sorted(pending, reverse=True)]
     for index in sorted(insertions, reverse=True):
-        for element_id, name in insertions[index]:
-            rows.insert(index, ['', '{} · Не рассчитан'.format(name)] + ['—'] * 7 + [element_id])
+        for element_id, name, section in insertions[index]:
+            rows.insert(index, [section, '{} · Не рассчитан'.format(name)] + ['—'] * 7 + [element_id])
             row_element_ids.insert(index, [element_id])
 
 
