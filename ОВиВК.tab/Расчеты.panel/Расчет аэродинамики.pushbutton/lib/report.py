@@ -131,6 +131,32 @@ def prepare_data_to_demonstration(data, element_ids=None, row_element_ids=None):
     return data
 
 
+def place_failed_rows(rows, row_element_ids, path_element_ids, failed_names):
+    """Вставляет пропуски рядом с соседями по пути в уже сгруппированной таблице."""
+    positions = {element_id: index for index, ids in enumerate(row_element_ids)
+                 for element_id in ids}
+    totals_start = len(rows) - 2
+    last_path_position = next((positions[item] for item in reversed(path_element_ids)
+                               if item in positions), totals_start - 1)
+    insertion_index = last_path_position + 1
+    pending = dict(failed_names)
+    insertions = {}
+    # Идём с конца, чтобы поставить пропуск перед ближайшей следующей строкой
+    # по пути, даже если его расход неизвестен.
+    for element_id in reversed(path_element_ids):
+        if element_id in positions:
+            insertion_index = positions[element_id]
+        elif element_id in pending:
+            insertions.setdefault(insertion_index, []).append((element_id, pending.pop(element_id)))
+    # Для ошибок вне диктующего пути позиции среди его элементов нет.
+    end_insertions = insertions.setdefault(totals_start, [])
+    end_insertions[:0] = sorted(pending.items(), reverse=True)
+    for index in sorted(insertions, reverse=True):
+        for element_id, name in insertions[index]:
+            rows.insert(index, ['', '{} · Не рассчитан'.format(name)] + ['—'] * 7 + [element_id])
+            row_element_ids.insert(index, [element_id])
+
+
 def _round_float(value, digits=3):
     """Округляет только значения типа ``float`` для показа в отчете.
 

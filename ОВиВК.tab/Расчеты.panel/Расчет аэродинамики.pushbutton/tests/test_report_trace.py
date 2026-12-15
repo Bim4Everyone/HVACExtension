@@ -78,6 +78,23 @@ class ReportElementIdTests(unittest.TestCase):
         prepared = report.prepare_data_to_demonstration(rows)
         self.assertEqual(prepared[1][9], '101,102')
 
+    def test_failed_rows_keep_path_neighbors_and_do_not_change_totals(self):
+        rows = [self.row('Отвод', 1000, 2.0, 102),
+                self.row('Переход', 1001, 3.0, 104)]
+        row_ids = []
+        report.prepare_data_to_demonstration(rows, [102, 104], row_ids)
+        displayed = report.format_report(rows)
+        totals = displayed[-2:]
+
+        report.place_failed_rows(displayed, row_ids, [101, 102, 103, 104, 105],
+                                 {101: 'Первый', 103: 'Средний', 105: 'Последний'})
+
+        self.assertEqual(row_ids, [[], [101], [102], [103], [104], [105], [], []])
+        self.assertEqual(displayed[3][1], 'Средний · Не рассчитан')
+        self.assertEqual(displayed[3][7:9], ['—', '—'])
+        self.assertEqual(displayed[4][8], '5.0')
+        self.assertEqual(displayed[-2:], totals)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -51,12 +51,13 @@ class CalculationResult(object):
         coefficients (dict): Рассчитанные КМС по ElementId.
         inputs (CalculationInputPreparer): Подготовленные исходные данные и кэши.
         api (RevitIO): Адаптер Revit с индексами последнего чтения системы.
-        total_pa (float): Суммарные потери критического пути, Па.
-        total_with_reserve_pa (float): Итог с заложенным в report запасом, Па.
+        element_errors (dict): Ошибки интерактивного расчёта по числовому ID элемента.
+        total_pa (float): Сумма потерь рассчитанных элементов критического пути, Па.
+        total_with_reserve_pa (float): Сумма потерь рассчитанных элементов с запасом, Па.
     """
     def __init__(self, selected_system, density, raw_data, report_data,
                  display_data, snapshot_records, coefficients, inputs, api,
-                 trace=None, row_element_ids=None):
+                 trace=None, row_element_ids=None, element_errors=None):
         """Сохраняет результаты этапов и извлекает два итоговых давления.
 
         Args:
@@ -81,6 +82,7 @@ class CalculationResult(object):
         self.api = api
         self.trace = trace
         self.row_element_ids = row_element_ids or []
+        self.element_errors = element_errors or {}
         self.total_pa = float(report_data[-2][8])
         self.total_with_reserve_pa = float(report_data[-1][8])
 
@@ -116,8 +118,20 @@ class AerodynamicsCalculation(object):
         self.coefficients = {}
         self.passed_elements = []
         self.snapshot_records = []
+        self.element_errors = {}
+        self.path_element_ids = []
         self.trace = None
         self.inputs.trace = None
+
+    def _record_element_error(self, element, stage, error):
+        element_id = element.Id.GetIdValue()
+        self.trace.start_element(element_id, element.Id)
+        try:
+            name = self.get_network_element_name(element)
+        except Exception:
+            name = 'Элемент {}'.format(element_id)
+        self.trace.set_values(name=name)
+        self.element_errors[element_id] = '{}: {}'.format(stage, str(error) or type(error).__name__)
 
     def calculate_local_coefficient(self, element):
         """Вычисляет и кэширует коэффициент местного сопротивления элемента.
@@ -205,10 +219,20 @@ class AerodynamicsCalculation(object):
         for element in network_elements:
             if element.InAnyCategory([self.io.categories.OST_DuctFitting,
                                       self.io.categories.OST_DuctTerminal]):
-                self.coefficients[element.Id] = self.calculate_local_coefficient(element)
+                filtered_count = len(self.inputs.tap_crosses_filtered)
+                try:
+                    self.coefficients[element.Id] = self.calculate_local_coefficient(element)
+                except Exception as error:
+                    if self.trace is None or snapshot_mode:
+                        raise
+                    del self.inputs.tap_crosses_filtered[filtered_count:]
+                    self.coefficients.pop(element.Id, None)
+                    self._record_element_error(element, 'Расчёт КМС', error)
         # КМС записываются после чтения пути: расчет коэффициентов использует обновленную сеть.
         with revit.Transaction('BIM: Установка коэффициентов'):
             for element in network_elements:
+                if element.Id.GetIdValue() in self.element_errors:
+                    continue
                 if element.InAnyCategory([self.io.categories.OST_DuctFitting,
                                           self.io.categories.OST_DuctAccessory]):
                     self.io.set_coefficient_value(element, method, self.coefficients)
@@ -480,13 +504,14 @@ class AerodynamicsCalculation(object):
             return False
         return element.Id not in self.inputs.tap_crosses_filtered
 
-    def form_raw_data_list(self, system, density, output):
+    def form_raw_data_list(self, system, density, output, snapshot_mode=False):
         """Формирует точные строки элементов критического пути и записи снимка.
 
         Args:
             system (MechanicalSystem): Актуальная система после транзакций.
             density (float): Плотность воздуха, кг/м3.
             output: Объект pyRevit с linkify; в PlainOutput снимка ссылка заменяется строкой Id.
+            snapshot_mode (bool): Прерывает экспорт при ошибке элемента.
 
         Returns:
             list: Строки [номер, имя, длина_м, площадь_м2, расход_м3_ч, скорость_м_с, КМС,
@@ -500,53 +525,66 @@ class AerodynamicsCalculation(object):
         for number in critical_path_numbers:
             section = system.GetSectionByNumber(number)
             for element in self.prepare_section_elements(section):
-                if not self.pass_data_filter(element, section):
+                element_id = element.Id.GetIdValue()
+                if element_id in self.element_errors:
+                    self.path_element_ids.append(element_id)
                     continue
-                if self.trace is not None:
-                    self.trace.start_element(element.Id.GetIdValue(), element.Id)
-                element_type = element.GetElementType()
-                length = self.io.get_segment_length_m(section, element.Id)
-                coefficient = self.get_network_element_coefficient(element)
-                real_size = self.get_network_element_real_size(element, element_type)
-                flow = self.get_network_element_flow(section, element)
-                # Скорость и давление остаются с полной точностью до накопления итогов в report.
-                velocity = formulas.velocity_m_s(flow, real_size)
-                name = self.get_network_element_name(element)
-                if self.trace is not None:
-                    self.trace.set_values(
-                        name=name, section_number=section.Number, length_m=length,
-                        area_m2=real_size, flow_m3_h=flow, velocity_m_s=velocity,
-                        coefficient=coefficient)
-                    self.trace.record(
-                        'Скорость в живом сечении', 'v = L/(3600*F)',
-                        'v = {0}/(3600*{1}) = {2} м/с'.format(
-                            number_text(flow), number_text(real_size), number_text(velocity)),
-                        [legend_item('L', flow, 'м³/ч', 'Объемный расход воздуха'),
-                         legend_item('F', real_size, 'м²', 'Площадь живого сечения'),
-                         legend_item('3600', 3600, 'с/ч', 'Перевод расхода в м³/с'),
-                         legend_item('v', velocity, 'м/с', 'Средняя скорость воздуха')],
-                        velocity, source='Собственная формула расчета', result_unit='м/с')
-                pressure_drop = self.get_network_element_pressure_drop(
-                    section, element, density, velocity, coefficient, length)
-                if self.trace is not None:
-                    self.trace.set_values(pressure_drop_pa=pressure_drop)
-                report_element_id = (element.Id.GetIdValue() if self.trace is not None
-                                     else output.linkify(element.Id))
-                data.append([0, name, length, real_size, flow, velocity,
-                             coefficient, pressure_drop, 0, report_element_id])
-                self.snapshot_records.append({
-                    'section_number': section.Number,
-                    'element_unique_id': element.UniqueId,
-                    'element_id': element.Id.GetIdValue(),
-                    'name': name,
-                    'length_m': length,
-                    'area_m2': real_size,
-                    'flow_m3_h': flow,
-                    'velocity_m_s': velocity,
-                    'coefficient': coefficient,
-                    'pressure_drop_pa': pressure_drop
-                })
+                try:
+                    if self.pass_data_filter(element, section):
+                        data.append(self._calculate_report_row(element, section, density, output))
+                        self.path_element_ids.append(element_id)
+                except Exception as error:
+                    if self.trace is None or snapshot_mode:
+                        raise
+                    self._record_element_error(element, 'Расчёт потерь давления', error)
+                    self.path_element_ids.append(element_id)
         return data
+
+    def _calculate_report_row(self, element, section, density, output):
+        if self.trace is not None:
+            self.trace.start_element(element.Id.GetIdValue(), element.Id)
+        element_type = element.GetElementType()
+        length = self.io.get_segment_length_m(section, element.Id)
+        coefficient = self.get_network_element_coefficient(element)
+        real_size = self.get_network_element_real_size(element, element_type)
+        flow = self.get_network_element_flow(section, element)
+        # Скорость и давление остаются с полной точностью до накопления итогов в report.
+        velocity = formulas.velocity_m_s(flow, real_size)
+        name = self.get_network_element_name(element)
+        if self.trace is not None:
+            self.trace.set_values(
+                name=name, section_number=section.Number, length_m=length,
+                area_m2=real_size, flow_m3_h=flow, velocity_m_s=velocity,
+                coefficient=coefficient)
+            self.trace.record(
+                'Скорость в живом сечении', 'v = L/(3600*F)',
+                'v = {0}/(3600*{1}) = {2} м/с'.format(
+                    number_text(flow), number_text(real_size), number_text(velocity)),
+                [legend_item('L', flow, 'м³/ч', 'Объемный расход воздуха'),
+                 legend_item('F', real_size, 'м²', 'Площадь живого сечения'),
+                 legend_item('3600', 3600, 'с/ч', 'Перевод расхода в м³/с'),
+                 legend_item('v', velocity, 'м/с', 'Средняя скорость воздуха')],
+                velocity, source='Собственная формула расчета', result_unit='м/с')
+        pressure_drop = self.get_network_element_pressure_drop(
+            section, element, density, velocity, coefficient, length)
+        if self.trace is not None:
+            self.trace.set_values(pressure_drop_pa=pressure_drop)
+        report_element_id = (element.Id.GetIdValue() if self.trace is not None
+                             else output.linkify(element.Id))
+        self.snapshot_records.append({
+            'section_number': section.Number,
+            'element_unique_id': element.UniqueId,
+            'element_id': element.Id.GetIdValue(),
+            'name': name,
+            'length_m': length,
+            'area_m2': real_size,
+            'flow_m3_h': flow,
+            'velocity_m_s': velocity,
+            'coefficient': coefficient,
+            'pressure_drop_pa': pressure_drop
+        })
+        return [0, name, length, real_size, flow, velocity,
+                coefficient, pressure_drop, 0, report_element_id]
 
     def run(self, selected_system, output, snapshot_mode=False, trace=False):
         """Выполняет настройку Revit, расчет критического пути и подготовку отчета.
@@ -575,7 +613,7 @@ class AerodynamicsCalculation(object):
         selected_system = self.io.refresh_system(selected_system)
         system = self.doc.GetElement(selected_system.system.Id)
         density = self.io.density_kg_m3()
-        raw_data = self.form_raw_data_list(system, density, output)
+        raw_data = self.form_raw_data_list(system, density, output, snapshot_mode=snapshot_mode)
         # Копии строк защищают raw_data от сортировки и объединения; display_data округляется отдельно.
         report_rows = [list(row) for row in raw_data]
         row_element_ids = []
@@ -587,7 +625,12 @@ class AerodynamicsCalculation(object):
                 element_ids=[record['element_id'] for record in self.snapshot_records],
                 row_element_ids=row_element_ids)
         display_data = report.format_report(report_data)
+        if self.element_errors:
+            failed_names = {element_id: self.trace.elements[element_id]['values']['name']
+                            for element_id in self.element_errors}
+            report.place_failed_rows(display_data, row_element_ids,
+                                     self.path_element_ids, failed_names)
         return CalculationResult(selected_system, density, raw_data, report_data,
                                  display_data, self.snapshot_records,
                                  self.coefficients, self.inputs, self.io,
-                                 self.trace, row_element_ids)
+                                 self.trace, row_element_ids, self.element_errors)

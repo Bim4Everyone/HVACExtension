@@ -152,6 +152,8 @@ class AerodynamicsReportWindow(forms.WPFWindow):
     """Окно DataTable/DefaultView без привязки к произвольным Python-объектам."""
 
     def __init__(self, result, navigation=None):
+        from System.Windows import Visibility
+
         self._ready = False
         self.result = result
         self.navigation = navigation
@@ -163,6 +165,12 @@ class AerodynamicsReportWindow(forms.WPFWindow):
         self.Title = 'Отчет о расчете аэродинамики системы ' + result.selected_system.name
         self.SystemHeading.Text = result.selected_system.name
         self.DensityText.Text = 'Плотность воздуха  {} кг/м³'.format(result.density_kg_m3)
+        if result.element_errors:
+            self.CalculationWarning.Text = (
+                'Расчёт выполнен частично. Не рассчитано элементов: {}. '
+                'Суммы потерь и итог с запасом учитывают только рассчитанные элементы.'
+            ).format(len(result.element_errors))
+            self.CalculationWarning.Visibility = Visibility.Visible
         self.ReportGrid.ItemsSource = self._create_table(result).DefaultView
         self.ReportGrid.SelectionChanged += self.ReportGrid_SelectionChanged
         self.DetailsPanel.Expanded += self.DetailsPanel_ExpansionChanged
@@ -187,6 +195,8 @@ class AerodynamicsReportWindow(forms.WPFWindow):
             data_row['RowKey'] = str(index)
             data_row['RowKind'] = 'Section' if len(row) == 1 else 'Element'
             values = list(row) + [''] * (len(COLUMNS) - len(row))
+            if len(row) > 9 and row[9] in result.element_errors:
+                data_row['RowKind'] = 'Failed'
             for column_index, column in enumerate(COLUMNS):
                 data_row[column] = str(values[column_index])
             table.Rows.Add(data_row)
@@ -254,7 +264,8 @@ class AerodynamicsReportWindow(forms.WPFWindow):
         from System.Windows import Visibility
 
         selected = self.ElementSelector.SelectedItem
-        element = self.result.trace.elements.get(int(str(selected))) if selected is not None else None
+        element_id = int(str(selected)) if selected is not None else None
+        element = self.result.trace.elements.get(element_id)
         self.ShowInRevitButton.IsEnabled = bool(element and element.get('revit_id') is not None)
         if not self.DetailsPanel.IsExpanded:
             return
@@ -270,6 +281,9 @@ class AerodynamicsReportWindow(forms.WPFWindow):
                                         if selected is not None else 'Выберите элемент в таблице')
             return
         self.ElementHeading.Text = element['values'].get('name', 'Элемент')
+        if element_id in self.result.element_errors:
+            self._add_detail_block('Не рассчитан', self.result.element_errors[element_id], False)
+            return
         summary = format_merged_summary(
             self.result.display_data[self._current_row_index], self._current_ids)
         if summary:

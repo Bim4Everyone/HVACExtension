@@ -55,7 +55,6 @@
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Padding" Value="8,5"/>
-            <Setter Property="MinHeight" Value="36"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="BorderBrush" Value="#CBD5E1"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
@@ -104,10 +103,22 @@
                     <Setter Property="Foreground" Value="#0F172A"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
                 </DataTrigger>
+                <DataTrigger Binding="{Binding RowKind}" Value="Failed">
+                    <Setter Property="Background" Value="#FEF2F2"/>
+                    <Setter Property="Foreground" Value="#991B1B"/>
+                </DataTrigger>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="#2563EB"/>
                     <Setter Property="Foreground" Value="White"/>
                 </Trigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding RowKind}" Value="Failed"/>
+                        <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}"
+                                   Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="#B91C1C"/>
+                </MultiDataTrigger>
             </Style.Triggers>
         </Style>
         <Style x:Key="NumericCellStyle" TargetType="TextBlock">
@@ -146,7 +157,6 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition x:Name="ReportTableRow" Height="*"/>
             <RowDefinition x:Name="DetailsRow" Height="Auto"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Border x:Name="ReportHeader" Grid.Row="0" Background="White" Padding="16,10">
@@ -158,6 +168,9 @@
                            Foreground="#0F172A" TextWrapping="Wrap"/>
                 <TextBlock x:Name="DensityText" Margin="0,4,0,0"
                            Foreground="#475569" FontSize="12" TextWrapping="Wrap"/>
+                <TextBlock x:Name="CalculationWarning" Visibility="Collapsed" Margin="0,8,0,0"
+                           Padding="10,7" Background="#FEF2F2" Foreground="#991B1B"
+                           FontWeight="SemiBold" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
 
@@ -190,45 +203,46 @@
                   CanUserResizeRows="False" CanUserReorderColumns="False"
                   IsReadOnly="True" SelectionMode="Single"
                   SelectionUnit="FullRow" CanUserSortColumns="False"
-                  EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                  EnableRowVirtualization="True" EnableColumnVirtualization="False"
                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                   FrozenColumnCount="2" AlternationCount="2"
-                  RowHeaderWidth="0" HeadersVisibility="Column" GridLinesVisibility="None"
+                  RowHeaderWidth="0" ColumnHeaderHeight="44"
+                  HeadersVisibility="Column" GridLinesVisibility="None"
                   Background="White" BorderBrush="#CBD5E1" BorderThickness="1">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Участок" Width="104"
+                <DataGridTextColumn Header="Участок" Width="104" MinWidth="96"
                                     HeaderStyle="{StaticResource TextHeaderStyle}"
                                     Binding="{Binding SectionNumber}"
                                     ElementStyle="{StaticResource ElementNameCellStyle}"/>
-                <DataGridTextColumn Header="Элемент" Width="2.2*" MinWidth="155"
+                <DataGridTextColumn Header="Элемент" Width="2.2*" MinWidth="168"
                                     HeaderStyle="{StaticResource TextHeaderStyle}"
                                     Binding="{Binding ElementName}"
                                     ElementStyle="{StaticResource ElementNameCellStyle}"/>
-                <DataGridTextColumn Header="Длина, м" Width="0.8*"
+                <DataGridTextColumn Header="Длина, м" Width="0.8*" MinWidth="64"
                                     Binding="{Binding Length}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Площадь, м²" Width="0.85*"
+                <DataGridTextColumn Header="Площадь, м²" Width="0.85*" MinWidth="80"
                                     Binding="{Binding Area}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Расход, м³/ч" Width="0.95*"
+                <DataGridTextColumn Header="Расход, м³/ч" Width="0.95*" MinWidth="79"
                                     Binding="{Binding Flow}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Скорость, м/с" Width="0.9*"
+                <DataGridTextColumn Header="Скорость, м/с" Width="0.9*" MinWidth="88"
                                     Binding="{Binding Velocity}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="КМС" Width="0.6*"
+                <DataGridTextColumn Header="КМС" Width="0.6*" MinWidth="52"
                                     Binding="{Binding Coefficient}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="На элементе, Па" Width="1.15*" MinWidth="95"
+                <DataGridTextColumn Header="На элементе, Па" Width="1.15*" MinWidth="98"
                                     Binding="{Binding PressureDrop}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Нарастающим итогом, Па" Width="1.35*" MinWidth="115"
+                <DataGridTextColumn Header="Нарастающим итогом, Па" Width="1.35*" MinWidth="127"
                                     Binding="{Binding TotalPressureDrop}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
             </DataGrid.Columns>
         </DataGrid>
 
-        <Expander x:Name="DetailsPanel" Grid.Row="3" Margin="16,8,16,0" IsEnabled="False"
+        <Expander x:Name="DetailsPanel" Grid.Row="3" Margin="16,8,16,9" IsEnabled="False"
                   Background="White" BorderBrush="#CBD5E1" BorderThickness="1"
                   Padding="12,4" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
             <Expander.Header>
@@ -261,11 +275,5 @@
             </Grid>
         </Expander>
 
-        <Border Grid.Row="4" Margin="16,8,16,9" Background="#FFFBEB"
-                BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="4" Padding="9,5">
-            <TextBlock Foreground="#92400E" FontSize="12"
-                       TextWrapping="Wrap" LineHeight="17"
-                       Text="Расчёт находится на стадии тестирования. Перепроверьте результаты."/>
-        </Border>
     </Grid>
 </Window>
