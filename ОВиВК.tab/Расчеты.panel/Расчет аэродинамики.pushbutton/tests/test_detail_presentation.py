@@ -62,6 +62,10 @@ class DetailPresentationTests(unittest.TestCase):
         self.assertIn('Lo/Lc', text)
         self.assertIn('-0.06*(Lo/Lc)/(Fo/Fc)', text)
         self.assertNotIn('Расчетный случай КМС', text)
+        self.assertNotIn('Секция Revit:', text)
+        self.assertNotIn('Площадь:', text)
+        self.assertNotIn('КМС в расчёте', text)
+        self.assertNotIn('Источник используемого КМС:', text)
 
     def test_lookup_is_matrix_with_only_actual_cell_marked(self):
         cases = [
@@ -110,19 +114,15 @@ class DetailPresentationTests(unittest.TestCase):
         self.assertIn('Табличная ячейка не выбрана', direct_lines[0])
         self.assertNotIn('▶[', text)
 
-    def test_direct_parameter_and_api_values_are_single_labelled_lines(self):
+    def test_api_value_is_displayed_without_a_separate_coefficient_summary(self):
         self.trace.set_coefficient_source('parameter', 0.42, 'Общий параметр КМС')
         self.trace.record_value(
             'Потери давления воздуховода', 12.5, result_unit='Па',
             source='Revit MEPSection.GetPressureDrop, преобразовано в Па')
         text = self.details()
-        self.assertIn('КМС — Заданный параметр элемента: 0.42', text)
         self.assertIn('Потери давления воздуховода — Revit MEPSection.GetPressureDrop, '
                       'преобразовано в Па: 12.5 Па', text)
-        coefficient_lines = [line for line in text.splitlines()
-                             if line.startswith('КМС —')]
-        self.assertEqual(coefficient_lines, [
-            'КМС — Заданный параметр элемента: 0.42 — Общий параметр КМС'])
+        self.assertNotIn('Общий параметр КМС', text)
         self.assertNotIn('Формула:', text)
         self.assertNotIn('Подстановка:', text)
         self.assertNotIn('Обозначения:', text)
@@ -147,12 +147,11 @@ class DetailPresentationTests(unittest.TestCase):
         finally:
             formulas._lookup_data = original_lookup_data
 
-    def test_parameter_override_remains_visible_beside_illustrative_formula(self):
+    def test_internal_formula_is_identified_as_reference_when_parameter_is_used(self):
         self.trace.set_coefficient_source('parameter', 0.42)
         formulas.call_with_trace(
             formulas.supply_round_branch_coefficient, (0.5, 0.25), self.trace)
         text = self.details()
-        self.assertEqual(text.count('КМС — Заданный параметр элемента: 0.42'), 1)
         self.assertIn('Внутренний расчет КМС — справочно, НЕ источник используемого значения:', text)
         self.assertIn('Формула:', text)
 

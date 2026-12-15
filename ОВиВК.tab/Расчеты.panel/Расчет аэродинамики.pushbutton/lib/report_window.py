@@ -9,7 +9,6 @@ clr.AddReference('WindowsBase')
 clr.AddReference('System.Data')
 
 from System.Data import DataTable
-from System.Windows import Visibility
 from pyrevit import forms
 
 from calculation_trace import number_text
@@ -17,16 +16,11 @@ from calculation_trace import number_text
 
 COLUMNS = [
     'SectionNumber', 'ElementName', 'Length', 'Area', 'Flow', 'Velocity',
-    'Coefficient', 'PressureDrop', 'TotalPressureDrop', 'ElementId'
+    'Coefficient', 'PressureDrop', 'TotalPressureDrop'
 ]
 
-SOURCE_LABELS = {
-    'parameter': 'Заданный параметр элемента',
-    'calculated': 'Расчет текущего запуска (внутренний КМС)',
-    'fallback': 'Значение по умолчанию текущего алгоритма',
-    'not_applicable': 'Не применяется'
-}
-
+TOTAL_FIELDS = {'Итого, Па': 'TotalPressureText',
+                'Итого, Па + 15%': 'ReservedPressureText'}
 
 def _append_direct(lines, item):
     label = str(item['title'])
@@ -80,10 +74,6 @@ def _append_lookup(lines, item):
 
 def _append_formula(lines, item):
     lines.extend(['', str(item['title'])])
-    if item.get('source'):
-        lines.append('Источник: ' + str(item['source']))
-    if item.get('branch'):
-        lines.append('Ветвь: ' + str(item['branch']))
     lines.append('Формула: ' + str(item['formula']))
     lines.append('Подстановка: ' + str(item['substitution']))
     legend = item.get('legend') or []
@@ -93,6 +83,10 @@ def _append_formula(lines, item):
             lines.append('  {0} = {1} {2} — {3}'.format(
                 entry['symbol'], number_text(entry['value']), entry['unit'],
                 entry['description']).rstrip())
+    if item.get('source'):
+        lines.append('Источник: ' + str(item['source']))
+    if item.get('branch'):
+        lines.append('Ветвь: ' + str(item['branch']))
 
 
 def _append_detail(lines, item):
@@ -105,58 +99,53 @@ def _append_detail(lines, item):
         _append_formula(lines, item)
 
 
-def format_element_details(element):
-    """Формирует копируемый текст из точных значений одного исходного элемента."""
+def element_detail_sections(element):
+    """Возвращает заголовки и строки для отдельных блоков расшифровки."""
     values = element['values']
     source = element.get('coefficient_source')
     calculations = element.get('coefficient_calculations') or []
     formulas = element.get('formulas') or []
-    lines = [
-        '{0} — ID {1}'.format(values.get('name', 'Элемент'), element['element_id']),
-        'Секция Revit: {0}'.format(values.get('section_number', '—')),
+    inputs = [
         'Длина: {0} м'.format(number_text(values.get('length_m', '—'))),
-        'Площадь: {0} м²'.format(number_text(values.get('area_m2', '—'))),
         'Расход: {0} м³/ч'.format(number_text(values.get('flow_m3_h', '—')))
     ]
     if not any(item.get('title') == 'Скорость в живом сечении' for item in formulas):
-        lines.append('Скорость: {0} м/с'.format(number_text(values.get('velocity_m_s', '—'))))
+        inputs.append('Скорость: {0} м/с'.format(number_text(values.get('velocity_m_s', '—'))))
     if source is None and not calculations:
-        lines.append('КМС: {0}'.format(number_text(values.get('coefficient', '—'))))
+        inputs.append('КМС: {0}'.format(number_text(values.get('coefficient', '—'))))
     if not any('давлен' in str(item.get('title', '')).lower() for item in formulas):
-        lines.append('Потери давления: {0} Па'.format(
+        inputs.append('Потери давления: {0} Па'.format(
             number_text(values.get('pressure_drop_pa', '—'))))
-    if source:
-        source_label = SOURCE_LABELS.get(source['source'], source['source'])
-        if source['source'] == 'calculated' and calculations:
-            lines.extend(['', 'Источник используемого КМС: ' + source_label])
-            if source.get('detail'):
-                lines.append(str(source['detail']))
-        else:
-            _append_direct(lines, {
-                'title': 'КМС', 'source': source_label,
-                'result': source['value'], 'detail': source.get('detail', '')
-            })
+    sections = [('Исходные данные', inputs, False)]
     if calculations:
-        lines.append('')
         if source and source['source'] == 'parameter':
-            lines.append('Внутренний расчет КМС — справочно, НЕ источник используемого значения:')
+            title = 'Внутренний расчет КМС — справочно, НЕ источник используемого значения:'
         else:
-            lines.append('Расчет используемого КМС:')
-        for item in calculations:
-            _append_detail(lines, item)
-    for item in formulas:
+            title = 'Расчет используемого КМС:'
+        sections.append((title, [], False))
+    for item in calculations + formulas:
+        lines = []
         _append_detail(lines, item)
+        sections.append((lines[1], lines[2:], item.get('kind') == 'lookup'))
+    return sections
+
+
+def format_element_details(element):
+    """Формирует текстовую расшифровку из тех же блоков, что показывает окно."""
+    lines = ['{0} — ID {1}'.format(element['values'].get('name', 'Элемент'),
+                                  element['element_id'])]
+    for title, body, _ in element_detail_sections(element):
+        lines.extend(['', title] + body)
     return '\n'.join(lines)
 
 
 def format_merged_summary(row, element_ids):
     if len(element_ids) < 2:
         return ''
-    return ('Объединенная строка воздуховодов. ID: {0}\n'
-            'Суммарная длина: {1} м; суммарные собственные потери: {2} Па\n'
-            'Выберите исходный ID, чтобы увидеть его собственные точные значения.').format(
-                ', '.join(str(value) for value in element_ids),
-                number_text(row[2]), number_text(row[7]))
+    return ('Объединено воздуховодов: {0}\n'
+            'Общая длина: {1} м · Потери на элементах: {2} Па').format(
+                len(element_ids),
+                row[2], row[7])
 
 
 class AerodynamicsReportWindow(forms.WPFWindow):
@@ -172,11 +161,12 @@ class AerodynamicsReportWindow(forms.WPFWindow):
         xaml_path = os.path.join(os.path.dirname(__file__), 'AerodynamicsReport.xaml')
         forms.WPFWindow.__init__(self, xaml_path)
         self.Title = 'Отчет о расчете аэродинамики системы ' + result.selected_system.name
-        self.SystemHeading.Text = self.Title
-        self.DensityText.Text = 'Плотность воздушной среды: {} кг/м3'.format(result.density_kg_m3)
+        self.SystemHeading.Text = result.selected_system.name
+        self.DensityText.Text = 'Плотность воздуха  {} кг/м³'.format(result.density_kg_m3)
         self.ReportGrid.ItemsSource = self._create_table(result).DefaultView
         self.ReportGrid.SelectionChanged += self.ReportGrid_SelectionChanged
-        self.ShowCalculationButton.Click += self.ShowCalculation_Click
+        self.DetailsPanel.Expanded += self.DetailsPanel_ExpansionChanged
+        self.DetailsPanel.Collapsed += self.DetailsPanel_ExpansionChanged
         self.ShowInRevitButton.Click += self.ShowInRevit_Click
         self.CloseButton.Click += self.CloseReport_Click
         self.ElementSelector.SelectionChanged += self.ElementSelector_SelectionChanged
@@ -190,29 +180,22 @@ class AerodynamicsReportWindow(forms.WPFWindow):
         for column in COLUMNS:
             table.Columns.Add(column)
         for index, row in enumerate(result.display_data):
-            ids = result.row_element_ids[index] if index < len(result.row_element_ids) else []
+            if len(row) > 8 and row[1] in TOTAL_FIELDS:
+                getattr(self, TOTAL_FIELDS[row[1]]).Text = '{} Па'.format(row[8])
+                continue
             data_row = table.NewRow()
             data_row['RowKey'] = str(index)
-            data_row['RowKind'] = 'Element' if ids else ('Total' if len(row) > 1 else 'Section')
+            data_row['RowKind'] = 'Section' if len(row) == 1 else 'Element'
             values = list(row) + [''] * (len(COLUMNS) - len(row))
             for column_index, column in enumerate(COLUMNS):
-                if column == 'ElementId' and ids:
-                    data_row[column] = ', '.join(str(value) for value in ids)
-                else:
-                    data_row[column] = str(values[column_index])
+                data_row[column] = str(values[column_index])
             table.Rows.Add(data_row)
         return table
 
     def ReportGrid_SelectionChanged(self, sender, args):
         if not self._ready:
             return
-        ids = self._selected_ids()
-        self.ShowCalculationButton.IsEnabled = bool(ids)
-        self.ShowInRevitButton.IsEnabled = False
-        self.DetailsPanel.Visibility = Visibility.Collapsed
-        self._current_ids = []
-        self.ElementSelector.Items.Clear()
-        self.DetailsText.Text = ''
+        self._select_detail_row()
 
     def _selected_ids(self):
         selected = self.ReportGrid.SelectedItem
@@ -224,47 +207,95 @@ class AerodynamicsReportWindow(forms.WPFWindow):
             return []
         return list(self.result.row_element_ids[self._current_row_index])
 
-    def ShowCalculation_Click(self, sender, args):
-        if self._ready:
-            self._show_details()
-
-    def _show_details(self, preferred_element_id=None):
+    def _select_detail_row(self, preferred_element_id=None):
         self._current_ids = self._selected_ids()
-        if not self._current_ids:
-            return
+        self.ShowInRevitButton.IsEnabled = False
         self.ElementSelector.Items.Clear()
         for element_id in self._current_ids:
             self.ElementSelector.Items.Add(str(element_id))
-        selected_index = (self._current_ids.index(preferred_element_id)
-                          if preferred_element_id in self._current_ids else 0)
-        self.ElementSelector.SelectedIndex = selected_index
-        self.DetailsPanel.Visibility = Visibility.Visible
-        self.ShowInRevitButton.IsEnabled = True
-        self._update_details()
+        self.DetailsPanel.IsEnabled = bool(self._current_ids)
+        self._update_details_heading()
+        if self._current_ids:
+            self.ElementSelector.SelectedIndex = (self._current_ids.index(preferred_element_id)
+                                                   if preferred_element_id in self._current_ids else 0)
+        else:
+            self._update_details()
+
+    def _update_details_heading(self):
+        if self.DetailsPanel.IsExpanded:
+            self.DetailsHeading.Text = 'Вернуться к таблице'
+        elif self._current_ids:
+            self.DetailsHeading.Text = 'Открыть расчёт выбранной строки'
+        else:
+            self.DetailsHeading.Text = 'Расчёт элемента · выберите строку'
+
+    def DetailsPanel_ExpansionChanged(self, sender, args):
+        from System.Windows import GridLength, GridUnitType, Visibility
+
+        expanded = self.DetailsPanel.IsExpanded
+        table_visibility = Visibility.Collapsed if expanded else Visibility.Visible
+        self.ReportHeader.Visibility = table_visibility
+        self.ReportSummary.Visibility = table_visibility
+        self.ReportGrid.Visibility = table_visibility
+        fill = GridLength(1, GridUnitType.Star)
+        self.ReportTableRow.Height = GridLength(0) if expanded else fill
+        self.DetailsRow.Height = fill if expanded else GridLength.Auto
+        self._update_details_heading()
+        if expanded:
+            self._update_details()
+        elif self.ReportGrid.SelectedItem is not None:
+            self.ReportGrid.ScrollIntoView(self.ReportGrid.SelectedItem)
 
     def ElementSelector_SelectionChanged(self, sender, args):
-        if self._ready and self.DetailsPanel.Visibility == Visibility.Visible:
+        if self._ready and self.ElementSelector.SelectedItem is not None:
             self._update_details()
 
     def _update_details(self):
+        from System.Windows import Visibility
+
         selected = self.ElementSelector.SelectedItem
-        if selected is None or self._current_row_index is None:
+        element = self.result.trace.elements.get(int(str(selected))) if selected is not None else None
+        self.ShowInRevitButton.IsEnabled = bool(element and element.get('revit_id') is not None)
+        if not self.DetailsPanel.IsExpanded:
             return
-        element_id = int(str(selected))
-        element = self.result.trace.elements.get(element_id)
+        self.DetailBlocks.Children.Clear()
+        self.DetailScroll.ScrollToTop()
+        self.ElementTools.Visibility = Visibility.Visible if self._current_ids else Visibility.Collapsed
+        self.ElementIdText.Text = str(selected) if selected is not None else ''
+        multiple = len(self._current_ids) > 1
+        self.ElementSelector.Visibility = Visibility.Visible if multiple else Visibility.Collapsed
+        self.ElementIdText.Visibility = Visibility.Collapsed if multiple else Visibility.Visible
         if element is None:
+            self.ElementHeading.Text = ('Расшифровка для этого элемента недоступна'
+                                        if selected is not None else 'Выберите элемент в таблице')
             return
+        self.ElementHeading.Text = element['values'].get('name', 'Элемент')
         summary = format_merged_summary(
-            self.result.report_data[self._current_row_index], self._current_ids)
-        details = format_element_details(element)
-        self.DetailsText.Text = (summary + '\n\n' + details) if summary else details
+            self.result.display_data[self._current_row_index], self._current_ids)
+        if summary:
+            self._add_detail_block('Элементы в строке', summary, False)
+        for title, lines, lookup in element_detail_sections(element):
+            self._add_detail_block(title, '\n'.join(lines), lookup)
+
+    def _add_detail_block(self, title, body, lookup):
+        from System.Windows.Controls import TextBlock, TextBox
+
+        heading = TextBlock()
+        heading.Style = self.FindResource('DetailHeadingStyle')
+        heading.Text = title
+        self.DetailBlocks.Children.Add(heading)
+        if body:
+            text = TextBox()
+            text.Style = self.FindResource('LookupBodyStyle' if lookup else 'DetailBodyStyle')
+            text.Text = body
+            self.DetailBlocks.Children.Add(text)
 
     def _save_view_state(self):
         selected = self.ElementSelector.SelectedItem
         self.result.report_view_state = {
             'row_index': self._current_row_index,
             'element_id': int(str(selected)) if selected is not None else None,
-            'details_open': self.DetailsPanel.Visibility == Visibility.Visible
+            'details_open': self.DetailsPanel.IsExpanded
         }
 
     def _restore_view_state(self):
@@ -274,9 +305,12 @@ class AerodynamicsReportWindow(forms.WPFWindow):
         row_index = state.get('row_index')
         if row_index is None or row_index < 0 or row_index >= len(self.result.display_data):
             return
-        self.ReportGrid.SelectedIndex = row_index
-        if state.get('details_open'):
-            self._show_details(state.get('element_id'))
+        for item in self.ReportGrid.Items:
+            if int(item['RowKey']) == row_index:
+                self.ReportGrid.SelectedItem = item
+                self._select_detail_row(state.get('element_id'))
+                self.DetailsPanel.IsExpanded = bool(self._current_ids and state.get('details_open'))
+                break
 
     def ShowInRevit_Click(self, sender, args):
         if not self._ready:

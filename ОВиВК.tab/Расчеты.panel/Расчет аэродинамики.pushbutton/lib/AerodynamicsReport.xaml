@@ -49,46 +49,37 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="PrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
-            <Setter Property="Background" Value="#2563EB"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="#2563EB"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter Property="Background" Value="#1D4ED8"/>
-                    <Setter Property="BorderBrush" Value="#1D4ED8"/>
-                </Trigger>
-                <Trigger Property="IsPressed" Value="True">
-                    <Setter Property="Background" Value="#1E40AF"/>
-                    <Setter Property="BorderBrush" Value="#1E40AF"/>
-                </Trigger>
-                <Trigger Property="IsKeyboardFocused" Value="True">
-                    <Setter Property="BorderBrush" Value="#93C5FD"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
         <Style TargetType="DataGridColumnHeader">
-            <Setter Property="Background" Value="#334155"/>
-            <Setter Property="Foreground" Value="#F8FAFC"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Background" Value="#F1F5F9"/>
+            <Setter Property="Foreground" Value="#334155"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="9,8"/>
-            <Setter Property="MinHeight" Value="46"/>
+            <Setter Property="Padding" Value="8,5"/>
+            <Setter Property="MinHeight" Value="36"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="BorderBrush" Value="#475569"/>
-            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
             <Setter Property="ContentTemplate">
                 <Setter.Value>
                     <DataTemplate>
-                        <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Center"
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" TextAlignment="Right"
                                    VerticalAlignment="Center" LineHeight="15"/>
                     </DataTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="TextHeaderStyle" TargetType="DataGridColumnHeader"
+               BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="DataGridCell">
-            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Style.Triggers>
@@ -103,7 +94,7 @@
             <Setter Property="Foreground" Value="#334155"/>
             <Setter Property="BorderBrush" Value="#E2E8F0"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
-            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="MinHeight" Value="28"/>
             <Style.Triggers>
                 <Trigger Property="AlternationIndex" Value="1">
                     <Setter Property="Background" Value="#F8FAFC"/>
@@ -112,11 +103,6 @@
                     <Setter Property="Background" Value="#F1F5F9"/>
                     <Setter Property="Foreground" Value="#0F172A"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
-                </DataTrigger>
-                <DataTrigger Binding="{Binding RowKind}" Value="Total">
-                    <Setter Property="Background" Value="#E2E8F0"/>
-                    <Setter Property="Foreground" Value="#0F172A"/>
-                    <Setter Property="FontWeight" Value="Bold"/>
                 </DataTrigger>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="#2563EB"/>
@@ -135,30 +121,47 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="LineHeight" Value="17"/>
         </Style>
+        <Style x:Key="DetailHeadingStyle" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,12,0,4"/>
+        </Style>
+        <Style x:Key="DetailBodyStyle" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Background" Value="#F8FAFC"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="10,7"/>
+        </Style>
+        <Style x:Key="LookupBodyStyle" TargetType="TextBox" BasedOn="{StaticResource DetailBodyStyle}">
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Auto"/>
+        </Style>
     </Window.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
+            <RowDefinition x:Name="ReportTableRow" Height="*"/>
+            <RowDefinition x:Name="DetailsRow" Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="#0F172A" Padding="20,16">
+        <Border x:Name="ReportHeader" Grid.Row="0" Background="White" Padding="16,10">
             <StackPanel>
-                <TextBlock Text="АЭРОДИНАМИЧЕСКИЙ РАСЧЕТ"
-                           Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
+                <TextBlock Text="Аэродинамический расчёт"
+                           Foreground="#475569" FontSize="12"/>
                 <TextBlock x:Name="SystemHeading" Margin="0,4,0,0"
                            FontSize="20" FontWeight="SemiBold" LineHeight="27"
-                           Foreground="#F8FAFC" TextWrapping="Wrap"/>
+                           Foreground="#0F172A" TextWrapping="Wrap"/>
                 <TextBlock x:Name="DensityText" Margin="0,4,0,0"
-                           Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap"/>
+                           Foreground="#475569" FontSize="12" TextWrapping="Wrap"/>
             </StackPanel>
         </Border>
 
-        <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0"
+        <Border x:Name="ReportSummary" Grid.Row="1" Background="White" BorderBrush="#E2E8F0"
                 BorderThickness="0,0,0,1" Padding="16,9">
             <Grid>
                 <Grid.ColumnDefinitions>
@@ -167,21 +170,25 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal">
-                    <Button x:Name="ShowCalculationButton" Content="Показать расчет"
-                            IsEnabled="False" Style="{StaticResource PrimaryButtonStyle}"
-                            Margin="0,0,8,0"/>
-                    <Button x:Name="ShowInRevitButton" Content="Показать в Revit"
-                            IsEnabled="False" Style="{StaticResource BaseButtonStyle}"/>
+                    <StackPanel Margin="0,0,24,0">
+                        <TextBlock Text="Потери по диктующему пути" Foreground="#475569" FontSize="12"/>
+                        <TextBlock x:Name="TotalPressureText" Text="—" FontSize="18" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="С запасом 15%" Foreground="#475569" FontSize="12"/>
+                        <TextBlock x:Name="ReservedPressureText" Text="—" FontSize="18" FontWeight="SemiBold"/>
+                    </StackPanel>
                 </StackPanel>
                 <Button Grid.Column="2" x:Name="CloseButton" Content="Закрыть"
                         Style="{StaticResource BaseButtonStyle}"/>
             </Grid>
         </Border>
 
-        <DataGrid x:Name="ReportGrid" Grid.Row="2" Margin="16,14,16,0"
+        <DataGrid x:Name="ReportGrid" Grid.Row="2" Margin="16,10,16,0"
                   AutoGenerateColumns="False" ItemsSource="{Binding}"
                   CanUserAddRows="False" CanUserDeleteRows="False"
-                  CanUserResizeRows="False" IsReadOnly="True" SelectionMode="Single"
+                  CanUserResizeRows="False" CanUserReorderColumns="False"
+                  IsReadOnly="True" SelectionMode="Single"
                   SelectionUnit="FullRow" CanUserSortColumns="False"
                   EnableRowVirtualization="True" EnableColumnVirtualization="True"
                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
@@ -189,16 +196,18 @@
                   RowHeaderWidth="0" HeadersVisibility="Column" GridLinesVisibility="None"
                   Background="White" BorderBrush="#CBD5E1" BorderThickness="1">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Номер участка" Width="0.75*"
+                <DataGridTextColumn Header="Участок" Width="104"
+                                    HeaderStyle="{StaticResource TextHeaderStyle}"
                                     Binding="{Binding SectionNumber}"
-                                    ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Наименование элемента" Width="2.2*"
+                                    ElementStyle="{StaticResource ElementNameCellStyle}"/>
+                <DataGridTextColumn Header="Элемент" Width="2.2*" MinWidth="155"
+                                    HeaderStyle="{StaticResource TextHeaderStyle}"
                                     Binding="{Binding ElementName}"
                                     ElementStyle="{StaticResource ElementNameCellStyle}"/>
-                <DataGridTextColumn Header="Длина, м.п." Width="0.8*"
+                <DataGridTextColumn Header="Длина, м" Width="0.8*"
                                     Binding="{Binding Length}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Размер, м²" Width="0.85*"
+                <DataGridTextColumn Header="Площадь, м²" Width="0.85*"
                                     Binding="{Binding Area}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
                 <DataGridTextColumn Header="Расход, м³/ч" Width="0.95*"
@@ -210,56 +219,53 @@
                 <DataGridTextColumn Header="КМС" Width="0.6*"
                                     Binding="{Binding Coefficient}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Потери напора элемента, Па" Width="1.15*"
+                <DataGridTextColumn Header="На элементе, Па" Width="1.15*" MinWidth="95"
                                     Binding="{Binding PressureDrop}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="Суммарные потери напора, Па" Width="1.2*"
+                <DataGridTextColumn Header="Нарастающим итогом, Па" Width="1.35*" MinWidth="115"
                                     Binding="{Binding TotalPressureDrop}"
-                                    ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="ID элемента" Width="1.1*"
-                                    Binding="{Binding ElementId}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
             </DataGrid.Columns>
         </DataGrid>
 
-        <Border x:Name="DetailsPanel" Grid.Row="3" Margin="16,12,16,0"
-                Visibility="Collapsed" Background="White" BorderBrush="#CBD5E1"
-                BorderThickness="1" CornerRadius="5" Padding="14">
-            <Grid>
+        <Expander x:Name="DetailsPanel" Grid.Row="3" Margin="16,8,16,0" IsEnabled="False"
+                  Background="White" BorderBrush="#CBD5E1" BorderThickness="1"
+                  Padding="12,4" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+            <Expander.Header>
+                <TextBlock x:Name="DetailsHeading" Text="Расчёт элемента · выберите строку"
+                           FontWeight="SemiBold" Padding="4,4"/>
+            </Expander.Header>
+            <Grid Margin="12,0,12,8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="190"/>
+                    <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <Grid Margin="0,0,0,10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Text="Исходный элемент" VerticalAlignment="Center"
-                               FontWeight="SemiBold" Foreground="#334155" Margin="0,0,12,0"/>
-                    <ComboBox Grid.Column="1" x:Name="ElementSelector"
-                              HorizontalAlignment="Left" MinWidth="260" MaxWidth="480"
-                              Height="30" Padding="8,3" VerticalContentAlignment="Center"/>
-                </Grid>
-                <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#E2E8F0"
-                        BorderThickness="1" CornerRadius="4">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
-                        <TextBox x:Name="DetailsText" IsReadOnly="True" TextWrapping="Wrap"
-                                 FontFamily="Consolas" FontSize="12.5"
-                                 Foreground="#334155" Padding="12,10" BorderThickness="0"
-                                 Background="Transparent" VerticalScrollBarVisibility="Disabled"
-                                 HorizontalScrollBarVisibility="Disabled" AcceptsReturn="True"/>
-                    </ScrollViewer>
-                </Border>
+                <DockPanel Margin="0,4,0,6" LastChildFill="True">
+                    <StackPanel x:Name="ElementTools" DockPanel.Dock="Right" Orientation="Horizontal"
+                                Margin="12,0,0,0">
+                        <TextBlock Text="ID элемента" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="ElementIdText" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <ComboBox x:Name="ElementSelector" AutomationProperties.Name="ID исходного элемента"
+                                  MinWidth="105" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <Button x:Name="ShowInRevitButton" Content="Показать в Revit"
+                                IsEnabled="False" Style="{StaticResource BaseButtonStyle}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ElementHeading" FontSize="15" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                </DockPanel>
+                <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="DetailBlocks" Margin="0,0,8,4"/>
+                </ScrollViewer>
             </Grid>
-        </Border>
+        </Expander>
 
-        <Border Grid.Row="4" Margin="16,12,16,14" Background="#FEF2F2"
-                BorderBrush="#FECACA" BorderThickness="1" CornerRadius="4" Padding="12,10">
-            <TextBlock Foreground="#B91C1C" FontSize="12" FontWeight="SemiBold"
+        <Border Grid.Row="4" Margin="16,8,16,9" Background="#FFFBEB"
+                BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="4" Padding="9,5">
+            <TextBlock Foreground="#92400E" FontSize="12"
                        TextWrapping="Wrap" LineHeight="17"
-                       Text="РАСЧЕТ НАХОДИТСЯ НА СТАДИИ ТЕСТИРОВАНИЯ. ПЕРЕПРОВЕРЬТЕ РЕЗУЛЬТАТЫ."/>
+                       Text="Расчёт находится на стадии тестирования. Перепроверьте результаты."/>
         </Border>
     </Grid>
 </Window>

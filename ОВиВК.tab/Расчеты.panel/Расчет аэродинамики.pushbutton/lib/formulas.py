@@ -104,6 +104,11 @@ LOOKUP_FUNCTION_NAMES = {
     'round_elbow_coefficient', 'confuser_coefficient',
     'diffuser_coefficient', 'side_hole_coefficient'
 }
+FORMULA_TITLES = {
+    'rectangular_elbow_coefficient': 'КМС прямоугольного отвода',
+    'supply_transition_elbow_coefficient': 'КМС колена с изменением сечения на нагнетании',
+    'exhaust_transition_elbow_coefficient': 'КМС колена с изменением сечения на всасывании'
+}
 
 
 def _interval_labels(limits, symbol, unit=''):
@@ -645,7 +650,7 @@ def call_with_trace(function, args, trace=None):
 
 def _describe_formula(trace, name, args, result, title=None):
     n = number_text
-    title = title or name
+    title = title or FORMULA_TITLES.get(name, 'Расчёт КМС')
     source = 'Расчетная формула текущего алгоритма'
     if name in ['supply_pass_coefficient', 'supply_round_branch_coefficient',
                 'supply_rectangular_branch_coefficient']:
