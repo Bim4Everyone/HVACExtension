@@ -158,6 +158,10 @@ class AerodynamicsCalculation(object):
         elif part_type == self.io.part_types.Tee:
             coefficient = self.inputs.get_tee_coefficient(element)
         elif part_type == self.io.part_types.TapAdjustable:
+            collector_coefficient = self.inputs.get_collector_joint_coefficient(element)
+            if collector_coefficient is not None:
+                self.coefficients[element.Id] = collector_coefficient
+                return collector_coefficient
             partner = self.inputs.get_tap_partner_if_exists(element)
             if partner:
                 # Пара врезок представляет один узел: второй фитинг исключается после расчета пары.
@@ -235,7 +239,9 @@ class AerodynamicsCalculation(object):
                     continue
                 if element.InAnyCategory([self.io.categories.OST_DuctFitting,
                                           self.io.categories.OST_DuctAccessory]):
-                    self.io.set_coefficient_value(element, method, self.coefficients)
+                    self.io.set_coefficient_value(
+                        element, method, self.coefficients,
+                        write_zero=element.Id in self.inputs.collector_zero_loss_ids)
 
     def get_network_element_name(self, element):
         """Формирует русское наименование элемента для строки отчета.

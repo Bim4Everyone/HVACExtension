@@ -80,6 +80,7 @@ class CalculationInputPreparer(object):
             from revit_io import RevitIO
             self.api = RevitIO(doc_or_io, uidoc, view)
         self.tap_crosses_filtered = []
+        self.collector_zero_loss_ids = set()
         self.duct_terminals_flows = {}
         self.duct_terminals_sizes = {}
         self.element_names = {}
@@ -448,7 +449,12 @@ class CalculationInputPreparer(object):
             if skip_connector:
                 # Соединение с самой исходной врезкой не может быть её партнёром.
                 continue
-            if find_right_angle_pair(tap_xyz, connector.Origin, duct_connectors):
+            if owner is not None and find_right_angle_pair(tap_xyz, connector.Origin, duct_connectors):
+                flow_calculator = self._get_tap_flow_calculator(duct_element)
+                if (flow_calculator.is_capped_collector()
+                        and flow_calculator._is_flow_source(owner)
+                        and self.get_side_to_side_pair(duct_element) is None):
+                    continue
                 return owner, duct_element
         return None
 
@@ -480,11 +486,12 @@ class CalculationInputPreparer(object):
             duct = input_connector_1.connected_element
             branch_duct_1 = output_connector_1.connected_element
             branch_duct_2 = output_connector_2.connected_element
-        branch_flow_1 = max(self.get_element_sections_flows(branch_duct_1))
-        branch_flow_2 = max(self.get_element_sections_flows(branch_duct_2))
+        flow_calculator = self._get_tap_flow_calculator(duct)
+        branch_flow_1 = flow_calculator.branch_flow_for_coefficient(element_1, branch_duct_1)
+        branch_flow_2 = flow_calculator.branch_flow_for_coefficient(element_2, branch_duct_2)
         # Парные врезки вычитаются одной станцией: Lc и Lp относятся к участкам
         # непосредственно до и после обеих ветвей, а не к воздуховоду в целом.
-        common_flow, pass_flow = self._get_tap_flow_calculator(duct).get_flows(element_1)
+        common_flow, pass_flow = flow_calculator.get_flows(element_1)
         first_path_element = self._first_on_critical_path([branch_duct_1, branch_duct_2])
         branch_1_critical = first_path_element == 0
         branch_2_critical = first_path_element == 1
@@ -548,12 +555,12 @@ class CalculationInputPreparer(object):
         branch_duct_2 = get_branch_duct(element_2, input_connector_2.connected_element,
                                        output_connector_2.connected_element)
         duct_connectors = self.get_connectors(duct)
-        branch_flow_1 = max(self.get_element_sections_flows(branch_duct_1))
-        branch_flow_2 = max(self.get_element_sections_flows(branch_duct_2))
+        flow_calculator = self._get_tap_flow_calculator(duct, additional_branches=[element_2])
+        branch_flow_1 = flow_calculator.branch_flow_for_coefficient(element_1, branch_duct_1)
+        branch_flow_2 = flow_calculator.branch_flow_for_coefficient(element_2, branch_duct_2)
         # Вторая ветвь передаётся явно, чтобы обе стороны крестовины попали в
         # одну станцию и получили одинаковые расходы до и после узла.
-        common_flow, pass_flow = self._get_tap_flow_calculator(
-            duct, additional_branches=[element_2]).get_flows(element_1)
+        common_flow, pass_flow = flow_calculator.get_flows(element_1)
         first_path_element = self._first_on_critical_path([duct, branch_duct_1, branch_duct_2])
         duct_critical = first_path_element == 0
         branch_1_critical = first_path_element == 1
@@ -831,8 +838,9 @@ class CalculationInputPreparer(object):
             duct = input_connector.connected_element
             branch_duct = output_connector.connected_element
         duct_connectors = self.get_connectors(duct)
-        branch_flow = max(self.get_element_sections_flows(branch_duct))
-        common_flow, pass_flow = self._get_tap_flow_calculator(duct).get_flows(element)
+        flow_calculator = self._get_tap_flow_calculator(duct)
+        branch_flow = flow_calculator.branch_flow_for_coefficient(element, branch_duct)
+        common_flow, pass_flow = flow_calculator.get_flows(element)
         first_path_element = self._first_on_critical_path([duct, branch_duct])
         duct_critical = first_path_element == 0
         branch_critical = first_path_element == 1
@@ -989,6 +997,13 @@ class CalculationInputPreparer(object):
                 source_branch = duct_side.connected_element
         if source is None or sink is None or source_branch is None or sink_branch is None:
             return None
+        flow_calculator = self._get_tap_flow_calculator(duct)
+        if flow_calculator.is_capped_collector():
+            flow = flow_calculator._get_collector_port_flow(source)
+            sink_flow = flow_calculator._get_collector_port_flow(sink)
+            if flow > 0 and abs(flow - sink_flow) <= max(1.0, flow * 0.005):
+                return source, sink, flow, source_branch, sink_branch
+            return None
         source_flows = self.get_element_sections_flows(source_branch)
         sink_flows = self.get_element_sections_flows(sink_branch)
         if not source_flows:
@@ -1001,6 +1016,77 @@ class CalculationInputPreparer(object):
         if flow <= 0 or abs(flow - max(sink_flows)) > max(1.0, flow * 0.005):
             return None
         return source, sink, flow, source_branch, sink_branch
+
+    def get_collector_joint_coefficient(self, element):
+        """Обрабатывает узел бокового входа коллектора один раз, на входной врезке."""
+        input_connector, output_connector = self.find_input_output_connector(element)
+        for connector in (input_connector, output_connector):
+            duct = connector.connected_element
+            if duct is None or not duct.Category.IsId(self.api.categories.OST_DuctCurves):
+                continue
+            flows = self._get_tap_flow_calculator(duct)
+            if not flows.is_capped_collector():
+                continue
+            joint = flows.get_inlet_joint()
+            if joint is None:
+                continue
+            source, outlet, angle, side_branches = joint
+            if element.Id not in (source.Id, outlet.Id):
+                continue
+            if element.Id == outlet.Id:
+                # Второй фитинг не создаёт ещё одну потерю того же узла.
+                return 0.0
+            flows.get_flows(outlet)  # До назначения КМС проверяем баланс всей сборки.
+            if angle <= 5.0 and not side_branches:
+                # Вход и встречная врезка образуют прямой проход без ответвлений.
+                coefficient = 0.0
+                self.tap_crosses_filtered.append(source.Id)
+                self.collector_zero_loss_ids.add(source.Id)
+            elif angle <= 5.0:
+                coefficient = self._get_collector_cross_coefficient(duct, flows, source, outlet, side_branches)
+            else:
+                # При единственном угловом выходе узел работает как отвод.
+                coefficient = self.get_tap_elbow_coefficient(source, outlet, duct, angle=angle)
+            self.tap_crosses_filtered.append(outlet.Id)
+            self.collector_zero_loss_ids.add(outlet.Id)
+            return coefficient
+        return None
+
+    def _get_collector_cross_coefficient(self, duct, flows, source, outlet, branches):
+        source_in, source_out = self.find_input_output_connector(source)
+        outlet_in, outlet_out = self.find_input_output_connector(outlet)
+        common = source_in if self.system_is_supply else source_out
+        passage = outlet_out if self.system_is_supply else outlet_in
+        pass_flow = flows._get_collector_port_flow(outlet)
+        common_flow = flows._get_collector_port_flow(source)
+        # Продолжение навстречу входу — проход, а поток вдоль оси коллектора
+        # даёт одну или две боковые ветви. Для КМС важен расход всей выбранной стороны.
+        side_flows = {}
+        for tap, side in branches:
+            side_flows[side] = side_flows.get(side, 0.0) + flows._get_collector_port_flow(tap)
+        candidates = [outlet] + [tap for tap, _ in branches]
+        position = self._first_on_critical_path(candidates)
+        side = max(sorted(side_flows), key=side_flows.get)
+        if position is None:
+            on_pass = pass_flow >= side_flows[side]
+        else:
+            on_pass = position == 0
+            if not on_pass:
+                side = branches[position - 1][1]
+        branch_flow = side_flows[side]
+        branch_area = self.get_element_area(duct)
+        names = {
+            (True, True): (formulas.CROSS_SUPPLY_PASS_ROUND_NAME, formulas.CROSS_SUPPLY_PASS_RECT_NAME),
+            (True, False): (formulas.CROSS_SUPPLY_BRANCH_ROUND_NAME, formulas.CROSS_SUPPLY_BRANCH_RECT_NAME),
+            (False, True): (formulas.CROSS_EXHAUST_PASS_ROUND_NAME, formulas.CROSS_EXHAUST_PASS_RECT_NAME),
+            (False, False): (formulas.CROSS_EXHAUST_BRANCH_ROUND_NAME, formulas.CROSS_EXHAUST_BRANCH_RECT_NAME)
+        }
+        name = names[self.system_is_supply, on_pass][int(self.is_rectangular(common))]
+        self.cross_tee_params[source.Id] = MulticonElementCharacteristic(
+            branch_flow, common_flow, pass_flow, branch_area, common.area, passage.area, name)
+        self.remember_element_name(source, name, [common, passage, self.get_connector_data_instances(duct)[0]])
+        return self.calculate_coefficient(name, branch_flow, pass_flow, common_flow,
+                                          passage.area, branch_area, common.area)
 
     def _calculate_elbow_coefficient(self, connector, rounding=150):
         """
@@ -1102,7 +1188,7 @@ class CalculationInputPreparer(object):
         angle = math.degrees(math.acos(max(-1.0, min(1.0, directions[0].DotProduct(directions[1])))))
         return abs(angle - 90.0) <= 10.0
 
-    def get_tap_elbow_coefficient(self, element, partner=None, duct=None):
+    def get_tap_elbow_coefficient(self, element, partner=None, duct=None, angle=90):
         """
         Вычисляет КМС отвода, выполненного одной или двумя врезками.
 
@@ -1116,12 +1202,15 @@ class CalculationInputPreparer(object):
             element: Основная врезка, для которой сохраняется результат.
             partner: Вторая врезка парного отвода или ``None``.
             duct: Воздуховод между парными врезками.
+            angle: Геометрический угол поворота парной врезки, в градусах.
 
         Returns:
             float: Коэффициент местного сопротивления.
         """
         if partner is not None:
             pair = self.get_side_to_side_pair(duct)
+            if pair is None:
+                raise ValueError('Не удалось определить ветви отвода коллектора ID {}'.format(duct.Id))
             source_branch, sink_branch = pair[3], pair[4]
             source_area = self.get_element_area(source_branch)
             sink_area = self.get_element_area(sink_branch)
@@ -1130,11 +1219,11 @@ class CalculationInputPreparer(object):
                 coefficient = self._formula(
                     formulas.exhaust_transition_elbow_coefficient, sink_area, source_area)
                 self.remember_element_name(element, formulas.ELBOW_TRANSITION_RECT_NAME,
-                                           [connector, connector], angle=90)
+                                           [connector, connector], angle=angle)
                 return coefficient
-            connector.angle = 90
+            connector.angle = angle
             coefficient, base_name = self._calculate_elbow_coefficient(connector)
-            self.remember_element_name(element, base_name, [connector, connector], angle=90)
+            self.remember_element_name(element, base_name, [connector, connector], angle=angle)
             return coefficient
         connector = self.get_connector_data_instances(element)[0]
         input_connector, output_connector = self.find_input_output_connector(element)
@@ -1282,6 +1371,101 @@ class TapDuctFlowCalculator(object):
             source_element = input_connector.connected_element
         return source_element is not None and source_element.Id == self.duct.Id
 
+    def is_capped_collector(self):
+        """Проверяет отсутствие торцевого потока и заглушки на обоих концах."""
+        if len(list(self.duct.ConnectorManager.Connectors)) < 4:
+            return False  # Два торца, боковой вход и хотя бы один боковой выход.
+        for connector in self._get_end_connectors():
+            if abs(self.api.flow_m3_h(connector.Flow)) > 0.01:
+                return False
+            owners = [reference.Owner for reference in connector.AllRefs]
+            if not any(owner.Category is not None
+                       and owner.Category.IsId(self.api.categories.OST_DuctFitting)
+                       and owner.MEPModel.PartType == self.api.part_types.Cap for owner in owners):
+                return False
+        return True
+
+    def _get_collector_port(self, element):
+        """Находит коннектор врезки, присоединённый к коллектору."""
+        for connector in self.calculator.get_connectors(element):
+            if any(reference.Owner.Id == self.duct.Id for reference in connector.AllRefs):
+                return connector
+        raise ValueError('Не найден коннектор элемента ID {} со стороны коллектора ID {}'.format(
+            element.Id, self.duct.Id))
+
+    def _get_collector_port_flow(self, element):
+        return abs(self.api.flow_m3_h(self._get_collector_port(element).Flow))
+
+    def get_inlet_joint(self):
+        """Находит встречную врезку или единственный угловой выход заглушённого коллектора."""
+        sources = self._get_flow_sources()
+        if len(sources) != 1:
+            return None
+        source = sources[0]
+        outlets = [tap for tap in self._get_connected_taps()
+                   if self._get_collector_port_flow(tap) > 0.01]
+        if not outlets:
+            return None
+        ends = self._get_end_connectors()
+        axis = (ends[1].Origin - ends[0].Origin).Normalize()
+        inlet = self._get_collector_port(source)
+
+        def branch_direction(tap, port):
+            external = next((connector for connector in self.calculator.get_connectors(tap)
+                             if connector.Id != port.Id), None)
+            if external is None:
+                return None
+            direction = external.Origin - port.Origin
+            return direction.Normalize() if direction.GetLength() > 1e-9 else None
+
+        def axial_half_width(port):
+            frame = port.CoordinateSystem
+            x = axis.DotProduct(frame.BasisX)
+            y = axis.DotProduct(frame.BasisY)
+            if port.Shape == self.api.connector_profiles.Round:
+                return port.Radius * math.sqrt(x * x + y * y)
+            return 0.5 * (abs(x) * port.Width + abs(y) * port.Height)
+
+        inlet_direction = branch_direction(source, inlet)
+        if inlet_direction is None:
+            return None
+        candidates = []
+        angled = []
+        for tap in outlets:
+            if (not tap.Category.IsId(self.api.categories.OST_DuctFitting)
+                    or tap.MEPModel.PartType != self.api.part_types.TapAdjustable):
+                continue
+            port = self._get_collector_port(tap)
+            direction = branch_direction(tap, port)
+            if direction is None:
+                continue
+            dot = inlet_direction.DotProduct(direction)
+            angle = 180.0 - math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+            offset = abs((port.Origin - inlet.Origin).DotProduct(axis))
+            # Встречные отверстия могут быть смещены: их проекции на ось
+            # должны перекрываться. Допуск 5° совпадает с обычной крестовиной.
+            if angle <= 5.0 and offset < axial_half_width(inlet) + axial_half_width(port):
+                candidates.append((offset, tap.Id.GetIdValue(), tap, angle))
+            elif angle > 5.0:
+                angled.append((tap, angle))
+        if not candidates:
+            if len(outlets) == 1 and angled:
+                outlet, angle = angled[0]
+                return source, outlet, angle, []
+            return None
+        _, _, outlet, angle = min(candidates)
+        branches = []
+        for tap in outlets:
+            if tap.Id != outlet.Id:
+                offset = (self._get_collector_port(tap).Origin - inlet.Origin).DotProduct(axis)
+                branches.append((tap, -1 if offset < 0 else 1))
+        return source, outlet, angle, branches
+
+    def branch_flow_for_coefficient(self, tap, branch):
+        if self.is_capped_collector():
+            return self._get_collector_port_flow(tap)
+        return max(self.calculator.get_element_sections_flows(branch))
+
     def _get_connected_taps(self):
         """
         Собирает уникальные ответвления, уменьшающие локальный расход магистрали.
@@ -1386,14 +1570,47 @@ class TapDuctFlowCalculator(object):
             flows = self.calculator.get_element_sections_flows(tap)
         return max(flows)
 
+    def _calculate_capped_collector(self, source, end_connectors):
+        """Распределяет поток от входной врезки к заглушкам по двум сторонам оси."""
+        direction = (end_connectors[1].Origin - end_connectors[0].Origin).Normalize()
+        origin = self._get_tap_connection_point(source)
+        tolerance = self.api.length_mm_to_internal(1.0)
+        before, after, at_source = [], [], []
+        for tap in self._get_connected_taps():
+            offset = (self._get_tap_connection_point(tap) - origin).DotProduct(direction)
+            item = {'tap': tap, 'distance': abs(offset), 'branch_flow': self._get_collector_port_flow(tap)}
+            if offset < -tolerance:
+                before.append(item)
+            elif offset > tolerance:
+                after.append(item)
+            else:
+                at_source.append(item)
+
+        outlet_flow = sum(item['branch_flow'] for item in before + after + at_source)
+        inlet_flow = self._get_collector_port_flow(source)
+        if abs(inlet_flow - outlet_flow) > max(1.0, inlet_flow * 0.005):
+            raise ValueError('Не сходится баланс расходов коллектора ID {}: вход {}, выходы {}'.format(
+                self.duct.Id, inlet_flow, outlet_flow))
+
+        result = {}
+        for taps in (before, after):
+            side_flow = sum(item['branch_flow'] for item in taps)
+            side_result, _ = self._calculate_stations(taps, side_flow)
+            result.update(side_result)
+        remaining = sum(item['branch_flow'] for item in before + after)
+        for item in at_source:
+            result[item['tap'].Id.GetIdValue()] = outlet_flow, remaining
+        return result
+
     def _calculate(self):
         """
         Рассчитывает расходы магистрали непосредственно до и после каждой станции.
 
         При отсутствии бокового источника началом служит торец с наибольшим
-        расходом. При его наличии началом становится точка этой врезки, а начальный
-        расход выбирается как максимум параметра воздуховода, торцевого расхода и
-        расходов секций. Допускается только один боковой источник.
+        расходом. Для коллектора с одним боковым источником и двумя заглушками
+        расходы по сторонам от входа определяются по присоединённым выходам.
+        Для остальных воздуховодов с одним боковым источником начальный расход
+        выбирается как максимум параметра воздуховода, торцевого расхода и расходов секций.
 
         Ответвления сортируются по евклидову расстоянию от начальной точки. Это
         геометрический порядок обхода; направление расчёта уже задано источником.
@@ -1418,6 +1635,8 @@ class TapDuctFlowCalculator(object):
         if len(flow_sources) > 1:
             raise ValueError('У воздуховода ID {} найдено несколько входных врезок: {}'.format(
                 self.duct.Id, [element.Id.GetIdValue() for element in flow_sources]))
+        if flow_sources and self.is_capped_collector():
+            return self._calculate_capped_collector(flow_sources[0], end_connectors)
         if flow_sources:
             source = flow_sources[0]
             start_point = self._get_tap_connection_point(source)
@@ -1431,6 +1650,21 @@ class TapDuctFlowCalculator(object):
             point = self._get_tap_connection_point(tap)
             tap_data.append({'tap': tap, 'distance': point.DistanceTo(start_point),
                              'branch_flow': self._get_branch_flow(tap)})
+        result, current_flow = self._calculate_stations(tap_data, start_flow)
+        if flow_sources:
+            positive_end_connectors = [connector for connector in end_connectors if connector.Flow > 0]
+            end_connector = min(positive_end_connectors or end_connectors, key=lambda item: item.Flow)
+        else:
+            end_connector = min(end_connectors, key=lambda item: item.Flow)
+        end_flow = self.api.flow_m3_h(end_connector.Flow)
+        # Абсолютный допуск для малых расходов и относительный для крупных.
+        balance_tolerance = max(1.0, start_flow * 0.005)
+        if abs(current_flow - end_flow) > balance_tolerance:
+            raise ValueError('Не сходится баланс расходов воздуховода ID {}: расчёт {}, коннектор {}'.format(
+                self.duct.Id, current_flow, end_flow))
+        return result
+
+    def _calculate_stations(self, tap_data, start_flow):
         tap_data.sort(key=lambda item: item['distance'])
         station_tolerance = self.api.length_mm_to_internal(1.0)
         stations = []
@@ -1452,19 +1686,7 @@ class TapDuctFlowCalculator(object):
             for item in station:
                 result[item['tap'].Id.GetIdValue()] = current_flow, next_flow
             current_flow = next_flow
-        if flow_sources:
-            positive_end_connectors = [connector for connector in end_connectors if connector.Flow > 0]
-            end_connector = min(positive_end_connectors or end_connectors, key=lambda item: item.Flow)
-        else:
-            end_connector = min(end_connectors, key=lambda item: item.Flow)
-        end_flow = self.api.flow_m3_h(end_connector.Flow)
-        # Абсолютная часть допуска работает на малых расходах, относительная —
-        # ограничивает погрешность крупных ветвей: max(1 м³/ч; 0,5 % от Lc).
-        balance_tolerance = max(1.0, start_flow * 0.005)
-        if abs(current_flow - end_flow) > balance_tolerance:
-            raise ValueError('Не сходится баланс расходов воздуховода ID {}: расчёт {}, коннектор {}'.format(
-                self.duct.Id, current_flow, end_flow))
-        return result
+        return result, current_flow
 
     def get_flows(self, tap):
         """

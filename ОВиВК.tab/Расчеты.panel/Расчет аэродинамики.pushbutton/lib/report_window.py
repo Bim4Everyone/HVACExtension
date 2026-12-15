@@ -171,7 +171,8 @@ class AerodynamicsReportWindow(forms.WPFWindow):
     """Окно DataTable/DefaultView без привязки к произвольным Python-объектам."""
 
     def __init__(self, result, navigation=None):
-        from System.Windows import Visibility
+        from System.Windows import RoutedEventHandler, Visibility
+        from System.Windows.Documents import Hyperlink
 
         self._ready = False
         self.result = result
@@ -192,6 +193,7 @@ class AerodynamicsReportWindow(forms.WPFWindow):
             self.CalculationWarning.Visibility = Visibility.Visible
         self.ReportGrid.ItemsSource = self._create_table(result).DefaultView
         self.ReportGrid.SelectionChanged += self.ReportGrid_SelectionChanged
+        self.ReportGrid.AddHandler(Hyperlink.ClickEvent, RoutedEventHandler(self.ElementId_Click))
         self.DetailsPanel.Expanded += self.DetailsPanel_ExpansionChanged
         self.DetailsPanel.Collapsed += self.DetailsPanel_ExpansionChanged
         self.ShowInRevitButton.Click += self.ShowInRevit_Click
@@ -202,11 +204,14 @@ class AerodynamicsReportWindow(forms.WPFWindow):
         self._restore_view_state()
 
     def _create_table(self, result):
+        from System import Array, String
+
         table = DataTable()
         table.Columns.Add('RowKey')
         table.Columns.Add('RowKind')
         for column in COLUMNS:
             table.Columns.Add(column)
+        table.Columns.Add('ElementIds', clr.GetClrType(Array[String]))
         for index, row in enumerate(result.display_data):
             if len(row) > 8 and row[1] in TOTAL_FIELDS:
                 getattr(self, TOTAL_FIELDS[row[1]]).Text = '{} Па'.format(row[8])
@@ -219,7 +224,9 @@ class AerodynamicsReportWindow(forms.WPFWindow):
                 data_row['RowKind'] = 'Failed'
             for column_index, column in enumerate(COLUMNS):
                 data_row[column] = str(values[column_index])
-            data_row['ElementId'] = ', '.join(str(item) for item in result.row_element_ids[index])
+            element_ids = [str(item) for item in result.row_element_ids[index]]
+            data_row['ElementId'] = ', '.join(element_ids)
+            data_row['ElementIds'] = Array[String](element_ids)
             table.Rows.Add(data_row)
         return table
 
@@ -348,12 +355,22 @@ class AerodynamicsReportWindow(forms.WPFWindow):
                 break
 
     def ShowInRevit_Click(self, sender, args):
-        if not self._ready:
-            return
         selected = self.ElementSelector.SelectedItem
-        if selected is None:
+        if self._ready and selected is not None:
+            self._show_in_revit(int(str(selected)))
+
+    def ElementId_Click(self, sender, args):
+        from System.Windows.Documents import Hyperlink
+
+        link = args.OriginalSource
+        if not self._ready or not isinstance(link, Hyperlink) or link.CommandParameter is None:
             return
-        element = self.result.trace.elements.get(int(str(selected)))
+        self.ReportGrid.SelectedItem = link.CommandParameter
+        self.ElementSelector.SelectedItem = link.Tag
+        self._show_in_revit(int(str(link.Tag)))
+
+    def _show_in_revit(self, element_id):
+        element = self.result.trace.elements.get(element_id)
         if element is None or element.get('revit_id') is None:
             return
         self._save_view_state()

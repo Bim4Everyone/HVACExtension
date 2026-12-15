@@ -463,13 +463,14 @@ class RevitIO(object):
         if param.AsString() != LOSS_GUID_CONST:
             param.Set(method.server_id.ToString())
 
-    def set_coefficient_value(self, element, method, element_coefficients):
-        """Записывает ненулевой КМС в Extensible Storage сервера расчета.
+    def set_coefficient_value(self, element, method, element_coefficients, write_zero=False):
+        """Записывает КМС в Extensible Storage сервера расчета.
 
         Args:
             element (Element): Для фитинга значение берется из словаря, для арматуры — из параметра.
             method (CalculationMethod): Метод, задающий Schema и Field.
             element_coefficients (dict): Рассчитанные коэффициенты по ElementId фитингов.
+            write_zero (bool): Очищает прежний КМС у врезок, исключённых из расчёта коллектора.
 
         Returns:
             None. Метод вызывается внутри транзакции. Элемент читается из документа повторно, чтобы
@@ -481,7 +482,7 @@ class RevitIO(object):
         if element.Category.IsId(BuiltInCategory.OST_DuctAccessory):
             local_coefficient = element.GetParamValueOrDefault(self.coefficient_param, 0.0)
         param = element.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM)
-        if local_coefficient != 0 and param.AsString() != LOSS_GUID_CONST:
+        if (local_coefficient != 0 or write_zero) and param.AsString() != LOSS_GUID_CONST:
             # Повторный GetElement отделяет запись Entity от экземпляра старой DuctNetwork.
             stored_element = self.doc.GetElement(element.Id)
             entity = stored_element.GetEntity(method.schema)

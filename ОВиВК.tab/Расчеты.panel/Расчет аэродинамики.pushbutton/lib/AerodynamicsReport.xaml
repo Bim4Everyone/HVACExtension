@@ -132,10 +132,15 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="LineHeight" Value="17"/>
         </Style>
-        <Style x:Key="ElementIdCellStyle" TargetType="TextBlock" BasedOn="{StaticResource ElementNameCellStyle}">
-            <Setter Property="TextWrapping" Value="NoWrap"/>
-            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-            <Setter Property="ToolTip" Value="{Binding ElementId}"/>
+        <Style x:Key="ElementIdLinkStyle" TargetType="Hyperlink">
+            <Setter Property="Foreground" Value="#1D4ED8"/>
+            <Setter Property="ToolTip" Value="Показать в Revit"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
+                             Value="True">
+                    <Setter Property="Foreground" Value="White"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="DetailHeadingStyle" TargetType="TextBlock">
             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -247,10 +252,29 @@
                 <DataGridTextColumn Header="Нарастающим итогом, Па" Width="1.35*" MinWidth="127"
                                     Binding="{Binding TotalPressureDrop}"
                                     ElementStyle="{StaticResource NumericCellStyle}"/>
-                <DataGridTextColumn Header="ID элемента" Width="1.1*" MinWidth="105"
-                                    HeaderStyle="{StaticResource TextHeaderStyle}"
-                                    Binding="{Binding ElementId}"
-                                    ElementStyle="{StaticResource ElementIdCellStyle}"/>
+                <DataGridTemplateColumn Header="ID элемента" Width="1.1*" MinWidth="105"
+                                        HeaderStyle="{StaticResource TextHeaderStyle}"
+                                        ClipboardContentBinding="{Binding ElementId}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <ItemsControl ItemsSource="{Binding ElementIds}" Margin="9,3" VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Margin="0,0,8,0">
+                                            <Hyperlink Style="{StaticResource ElementIdLinkStyle}" Tag="{Binding}"
+                                                       CommandParameter="{Binding DataContext, RelativeSource={RelativeSource AncestorType=DataGridRow}}">
+                                                <Run Text="{Binding Mode=OneWay}"/>
+                                            </Hyperlink>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
             </DataGrid.Columns>
         </DataGrid>
 
