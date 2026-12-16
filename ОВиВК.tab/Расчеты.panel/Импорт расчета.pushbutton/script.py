@@ -26,8 +26,6 @@ from System.Collections.Generic import *
 
 from Autodesk.Revit.DB import *
 from Autodesk.Revit.DB import InternalOrigin
-from Autodesk.Revit.Exceptions import ArgumentException as RevitArgumentException
-from Autodesk.Revit.Exceptions import InvalidOperationException as RevitInvalidOperationException
 from Autodesk.Revit.UI.Selection import Selection
 from Autodesk.DesignScript.Geometry import *
 
@@ -114,10 +112,10 @@ class AudytorDataSchema:
 
     @staticmethod
     def get_value(values, name, unit=u'null'):
-        key = (name, unit)
-        if key not in values:
+        value = values.get((name, unit))
+        if value is None:
             raise ValueError(u'В схеме отсутствует поле «{0}» ({1}).'.format(name, unit))
-        return values[key]
+        return value
 
 
 class CSVReportGenerator(object):
@@ -202,7 +200,14 @@ class TextParser:
 
     @staticmethod
     def parse_size(value):
-        """Возвращает (длина в мм, число секций) из поля «Размер»."""
+        """Возвращает (длина в мм, число секций) из поля «Размер».
+
+        Длина — положительное число в «м» или «m» с запятой или точкой
+        в дробной части. «0,6 м» и «0.6 m» дают (600.0, None).
+
+        Секции — положительное целое число в «эл», «эл.», «szt» или «szt.».
+        «12 эл.» и «12 szt» дают (None, 12).
+        """
         match = re.match(u'^\\s*([0-9]+(?:[.,][0-9]+)?)\\s*'
                          u'(?:(?P<section_unit>szt|эл)\\.?|[мm])\\s*$',
                          value, re.IGNORECASE)
@@ -444,6 +449,13 @@ class EquipmentDataCache:
 
     def _write_geometry(self, element, data):
         """Записывает код и размер с сохранением позиции одного трубного коннектора."""
+        planned_changes, reason = self._prepare_geometry_changes(element, data)
+        if reason is not None:
+            print(u'Прибор {0} пропущен. {1}'.format(element.Id, reason))
+            return False
+        if not planned_changes:
+            return True
+
         manager = self._connector_manager(element)
         pipe_ends = [
             connector for connector in manager.Connectors
@@ -451,33 +463,28 @@ class EquipmentDataCache:
             and connector.ConnectorType == ConnectorType.End
         ] if manager is not None else []
         if not pipe_ends:
-            self._write_geometry_parameters(element, data)
+            self._changes.extend(self._write_geometry_parameters(planned_changes))
             return True
 
         # Подключённый коннектор имеет приоритет. Среди равных выбираем меньший ID.
         anchor = min(pipe_ends, key=lambda connector: (not connector.IsConnected, connector.Id))
         connector_id, original_position = anchor.Id, anchor.Origin
-        first_change = len(self._changes)
         # Подтранзакция позволяет откатить код, размер и перенос одного прибора.
         with SubTransaction(element.Document) as transaction:
-            if transaction.Start() != TransactionStatus.Started:
-                raise RuntimeError(u'Не удалось начать изменение геометрии прибора.')
-            try:
-                self._write_geometry_parameters(element, data)
-                reason = None
-                # Пересчитываем положение только при изменении кода или размера.
-                if len(self._changes) != first_change:
-                    reason = self._restore_connector_position(element, connector_id, original_position)
-                if reason is None:
-                    if transaction.Commit() == TransactionStatus.Committed:
-                        return True
-                    reason = u'Revit отклонил изменение геометрии.'
-            finally:
-                if transaction.GetStatus() == TransactionStatus.Started:
-                    transaction.RollBack()
-                if transaction.GetStatus() != TransactionStatus.Committed:
-                    # Отчёт должен содержать только принятые изменения параметров.
-                    del self._changes[first_change:]
+            transaction.Start()
+            written_changes = self._write_geometry_parameters(planned_changes)
+            reason = None
+            if written_changes:
+                reason = self._restore_connector_position(element, connector_id, original_position)
+
+            if reason is not None:
+                transaction.RollBack()
+            else:
+                # Записываем мощность и настройку после успешной фиксации изменений геометрии.
+                if transaction.Commit() == TransactionStatus.Committed:
+                    self._changes.extend(written_changes)
+                    return True
+                reason = u'Revit отклонил изменение геометрии.'
 
         print(u'Прибор {0} пропущен. {1}'.format(element.Id, reason))
         return False
@@ -502,10 +509,9 @@ class EquipmentDataCache:
         if offset.GetLength() <= tolerance:
             return None
 
-        try:
-            ElementTransformUtils.MoveElement(document, element.Id, offset)
-        except (RevitArgumentException, RevitInvalidOperationException) as error:
-            return u'Не удалось вернуть коннектор в исходную точку. {0}'.format(error)
+        if element.Pinned:
+            return u'Прибор закреплён. Перенос для возврата коннектора невозможен.'
+        ElementTransformUtils.MoveElement(document, element.Id, offset)
 
         # Проверяем итоговую координату после того, как Revit применил ограничения.
         document.Regenerate()
@@ -515,59 +521,68 @@ class EquipmentDataCache:
             return u'Коннектор не вернулся в исходную точку.'
         return None
 
-    def _write_geometry_parameters(self, element, data):
-        """Пишет код Audytor, количество секций или длину в параметры экземпляра."""
-        if element.IsExistsParam(RevitParamNames.CODE):
-            old_code = str(element.GetParamValue(RevitParamNames.CODE) or "")
-            new_code = str(data.code or "")
-            if old_code != new_code:
-                element.SetParamValue(RevitParamNames.CODE, new_code)
-                self._changes.append({
-                    "element_id": element.Id,
-                    "param_name": RevitParamNames.CODE,
-                    "old_value": old_code,
-                    "new_value": new_code
-                })
-        # Флаги типоразмера определяют, какой параметр размера заполнять.
+    def _prepare_geometry_changes(self, element, data):
+        """Собирает и проверяет изменения геометрии до записи в модель."""
+        parameters = [(RevitParamNames.CODE, str(data.code or ""), (StorageType.String,))]
         if self._type_flag_enabled(element, RevitParamNames.SECTIONAL_DEVICE):
-            self._write_size(element, RevitParamNames.SECTION_COUNT,
-                             data.section_count, is_length=False)
+            parameters.append((RevitParamNames.SECTION_COUNT, data.section_count,
+                               (StorageType.Integer, StorageType.Double)))
         if self._type_flag_enabled(element, RevitParamNames.LENGTH_DEVICE):
-            self._write_size(element, RevitParamNames.AUDYTOR_LENGTH,
-                             data.equipment_len, is_length=True)
+            parameters.append((RevitParamNames.AUDYTOR_LENGTH, data.equipment_len,
+                               (StorageType.Double,)))
+
+        planned_changes = []
+        for param_name, value, allowed_types in parameters:
+            if value is None or not element.IsExistsParam(param_name):
+                continue
+            parameter = element.GetParam(param_name)
+
+            storage_type = parameter.StorageType
+            if storage_type not in allowed_types:
+                return None, u'Параметр «{0}» имеет неподходящий тип.'.format(param_name)
+
+            is_length = param_name == RevitParamNames.AUDYTOR_LENGTH
+            if storage_type == StorageType.String:
+                old_value = str(element.GetParamValueOrDefault(param_name, ""))
+                new_value = value
+                if old_value == new_value:
+                    continue
+            else:
+                if storage_type == StorageType.Integer:
+                    old_value = parameter.AsInteger()
+                    new_value = int(value)
+                else:
+                    old_value = parameter.AsDouble()
+                    new_value = float(value)
+                if is_length:
+                    old_value = UnitConverter.to_millimeters(old_value)
+                if abs(old_value - new_value) <= EPSILON:
+                    continue
+
+            if parameter.IsReadOnly:
+                return None, u'Параметр «{0}» доступен только для чтения.'.format(param_name)
+
+            value_to_set = UnitConverter.from_millimeters(new_value) if is_length else new_value
+            planned_changes.append((parameter, value_to_set, {
+                "element_id": element.Id,
+                "param_name": param_name,
+                "old_value": old_value,
+                "new_value": new_value
+            }))
+
+        return planned_changes, None
+
+    @staticmethod
+    def _write_geometry_parameters(planned_changes):
+        written_changes = []
+        for parameter, value_to_set, record in planned_changes:
+            if parameter.Set(value_to_set):
+                written_changes.append(record)
+        return written_changes
 
     @staticmethod
     def _type_flag_enabled(element, param_name):
-        parameter = element.Symbol.LookupParameter(param_name)
-        return (parameter is not None
-                and parameter.StorageType == StorageType.Integer
-                and parameter.AsInteger() == 1)
-
-    def _write_size(self, element, param_name, value, is_length):
-        # Не записываем длину вместо секций или секции вместо длины.
-        if value is None:
-            return
-        parameter = element.LookupParameter(param_name)
-        if parameter is None:
-            return
-        if parameter.StorageType == StorageType.Integer and not is_length:
-            old_value = parameter.AsInteger()
-            new_value = int(value)
-        else:
-            old_value = parameter.AsDouble()
-            new_value = float(value)
-            if is_length:
-                old_value = UnitConverter.to_millimeters(old_value)
-        if abs(old_value - new_value) <= EPSILON:
-            return
-        parameter.Set(UnitConverter.from_millimeters(new_value)
-                      if is_length else new_value)
-        self._changes.append({
-            "element_id": element.Id,
-            "param_name": param_name,
-            "old_value": old_value,
-            "new_value": new_value
-        })
+        return element.Symbol.GetParamValueOrDefault(param_name) == 1
 
     def get_changes(self):
         """Возвращает список изменений"""
@@ -828,10 +843,10 @@ def get_elements_by_family_name(category):
             filtered_equipment.append(eq)
             continue
 
-        processing = symbol.LookupParameter(RevitParamNames.AUDYTOR_PROCESSING)
-        if (processing is not None
-                and processing.StorageType == StorageType.Integer
-                and processing.AsInteger() == 1):
+        if not symbol.IsExistsParam(RevitParamNames.AUDYTOR_PROCESSING):
+            continue
+        processing = symbol.GetParam(RevitParamNames.AUDYTOR_PROCESSING)
+        if processing.StorageType == StorageType.Integer and processing.AsInteger() == 1:
             filtered_equipment.append(eq)
 
     return filtered_equipment
