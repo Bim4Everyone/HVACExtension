@@ -149,7 +149,7 @@ def connector_data(connector):
               'connector_type': str(connector.ConnectorType)}
     # Логические и не-HVAC коннекторы могут не иметь части свойств; ошибки сохраняем поименно.
     unavailable = {}
-    for name in ['Origin', 'Direction', 'Shape', 'Flow', 'Angle',
+    for name in ['IsConnected', 'Origin', 'Direction', 'Shape', 'Flow', 'Angle',
                  'Radius', 'Width', 'Height', 'CoordinateSystem']:
         try:
             value = getattr(connector, name)
@@ -165,9 +165,19 @@ def connector_data(connector):
             unavailable[name] = str(error)
     result['unavailable'] = unavailable
     result['references'] = sorted([
-        {'owner_unique_id': ref.Owner.UniqueId, 'connector_id': ref.Id}
-        for ref in connector.AllRefs], key=lambda r: (r['owner_unique_id'], r['connector_id']))
+        connector_reference(ref) for ref in connector.AllRefs],
+        key=lambda r: (r['owner_unique_id'], r['connector_id']))
     return result
+
+
+def connector_reference(reference):
+    owner = reference.Owner
+    category = owner.Category
+    mep_model = getattr(owner, 'MEPModel', None)
+    part_type = getattr(mep_model, 'PartType', None)
+    return {'owner_unique_id': owner.UniqueId, 'connector_id': reference.Id,
+            'owner_category_id': category.Id.GetIdValue() if category is not None else None,
+            'owner_part_type': str(part_type) if part_type is not None else None}
 
 
 def network_snapshot(ns, system):
@@ -206,8 +216,13 @@ def network_snapshot(ns, system):
             item['part_type'] = str(element.MEPModel.PartType) if hasattr(element.MEPModel, 'PartType') else None
         location = element.Location
         if location is not None and hasattr(location, 'Curve'):
-            item['curve'] = {'length_internal': location.Curve.Length,
-                             'tessellation_internal': [xyz(p) for p in location.Curve.Tessellate()]}
+            curve = location.Curve
+            item['curve'] = {'length_internal': curve.Length,
+                             'tessellation_internal': [xyz(p) for p in curve.Tessellate()]}
+            if curve.IsBound:
+                item['curve']['endpoints_internal'] = [xyz(curve.GetEndPoint(i)) for i in (0, 1)]
+        elif location is not None and hasattr(location, 'Point'):
+            item['location_point_internal'] = xyz(location.Point)
         result.append(item)
     return {'elements': result, 'types': types, 'system_parameters': parameters(system),
             'system_type_parameters': parameters(doc.GetElement(system.GetTypeId()))}
@@ -243,7 +258,40 @@ class PlainOutput(object):
         return str(element_id.GetIdValue())
 
 
-def calculate_snapshot(ns, system):
+def section_snapshot(doc, section, index):
+    return {'index': index, 'number': section.Number, 'flow_internal': section.Flow,
+            'element_unique_ids': sorted(doc.GetElement(i).UniqueId for i in section.GetElementIds())}
+
+
+def section_elements_snapshot(doc, system, path_numbers, categories):
+    records = []
+    for number in path_numbers:
+        section = system.GetSectionByNumber(number)
+        elements = sorted((doc.GetElement(i) for i in section.GetElementIds()),
+                          key=lambda element: element.UniqueId)
+        for element in elements:
+            record = {'section_number': number, 'element_unique_id': element.UniqueId,
+                      'segment_length_internal': None, 'duct_pressure_drop_internal': None}
+            try:
+                record['segment_length_internal'] = section.GetSegmentLength(element.Id)
+            except Exception:
+                record['segment_length_status'] = 'unavailable'
+            else:
+                record['segment_length_status'] = 'ok'
+            if element.InAnyCategory([categories.OST_DuctCurves, categories.OST_FlexDuctCurves]):
+                try:
+                    record['duct_pressure_drop_internal'] = section.GetPressureDrop(element.Id)
+                except Exception:
+                    record['duct_pressure_drop_status'] = 'unavailable'
+                else:
+                    record['duct_pressure_drop_status'] = 'ok'
+            else:
+                record['duct_pressure_drop_status'] = 'not_applicable'
+            records.append(record)
+    return records
+
+
+def calculate_snapshot(ns, system, snapshot):
     """Выполняет расчет внутри открытой группы транзакций и собирает expected.
 
     Args:
@@ -263,7 +311,26 @@ def calculate_snapshot(ns, system):
         for connector in calculation.io.get_connectors(element):
             if str(connector.Shape) == 'Oval':
                 raise ValueError('Oval connectors are not supported')
-    result = calculation.run(selected, PlainOutput(), snapshot_mode=True)
+    doc = ns['doc']
+
+    def capture(stage, current_system, api):
+        path_numbers = list(current_system.GetCriticalPathSectionNumbers())
+        sections = [section_snapshot(doc, current_system.GetSectionByIndex(index), index)
+                    for index in api.get_section_indexes(current_system)]
+        section_numbers = set(section['number'] for section in sections)
+        for number in path_numbers:
+            if number not in section_numbers:
+                sections.append(section_snapshot(doc, current_system.GetSectionByNumber(number), None))
+                section_numbers.add(number)
+        data = {'critical_path_section_numbers': path_numbers, 'sections': sections}
+        if stage == 'before_coefficients':
+            data['network'] = network_snapshot(ns, current_system)
+        else:
+            data['section_elements'] = section_elements_snapshot(doc, current_system, path_numbers,
+                                                                 api.categories)
+        snapshot[stage] = data
+
+    result = calculation.run(selected, PlainOutput(), snapshot_mode=True, snapshot_capture=capture)
     system = ns['doc'].GetElement(system.Id)
     coefficients = []
     for element_id, value in result.coefficients.items():
@@ -273,8 +340,7 @@ def calculate_snapshot(ns, system):
     sections = []
     for index in result.api.section_indexes:
         section = system.GetSectionByIndex(index)
-        sections.append({'index': index, 'number': section.Number, 'flow_internal': section.Flow,
-                         'element_unique_ids': sorted(ns['doc'].GetElement(i).UniqueId for i in section.GetElementIds())})
+        sections.append(section_snapshot(doc, section, index))
     return {'density_kg_m3': result.density_kg_m3,
             'critical_path_section_numbers': list(system.GetCriticalPathSectionNumbers()),
             'sections': sections,
@@ -327,7 +393,7 @@ def export_selected(ns, script_path):
     folder = os.path.join(os.environ['LOCALAPPDATA'], 'HVACExtension', 'AerodynamicsSnapshots',
                           datetime.datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + str(System.Guid.NewGuid())[:8])
     os.makedirs(folder)
-    manifest = {'schema_version': 1, 'code': metadata,
+    manifest = {'schema_version': 2, 'code': metadata,
                 'created_utc': datetime.datetime.utcnow().isoformat() + 'Z',
                 'model': {'title': doc.Title, 'project_unique_id': doc.ProjectInformation.UniqueId},
                 'revit_version': doc.Application.VersionNumber,
@@ -345,7 +411,7 @@ def export_selected(ns, script_path):
         group = TransactionGroup(doc, u'BIM: Снимок аэродинамики (откат)')
         try:
             fresh_calculation(ns)
-            snapshot = {'schema_version': 1, 'system': dict(status), 'system_type': str(system.SystemType)}
+            snapshot = {'schema_version': 2, 'system': dict(status), 'system_type': str(system.SystemType)}
             status['stage'] = 'input'
             write_json(os.path.join(folder, 'manifest.json'), manifest)
             snapshot['input'] = network_snapshot(ns, system)
@@ -355,7 +421,7 @@ def export_selected(ns, script_path):
             write_json(os.path.join(folder, 'manifest.json'), manifest)
             # Input снимается до Start; все записи расчета входят только в эту группу.
             group.Start()
-            snapshot['expected'] = calculate_snapshot(ns, system)
+            snapshot['expected'] = calculate_snapshot(ns, system, snapshot)
             # Output читается до отката: после RollBack записанных параметров уже не будет.
             snapshot['output_network'] = network_snapshot(ns, doc.GetElement(system.Id))
             status['stage'] = 'rollback'

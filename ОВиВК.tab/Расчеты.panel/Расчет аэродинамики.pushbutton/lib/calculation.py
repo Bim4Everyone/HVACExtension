@@ -190,7 +190,7 @@ class AerodynamicsCalculation(object):
         self.coefficients[element.Id] = coefficient
         return coefficient
 
-    def process_method_setup(self, selected_system, method, snapshot_mode=False):
+    def process_method_setup(self, selected_system, method, snapshot_mode=False, snapshot_capture=None):
         """Проверяет сеть, записывает метод и КМС, затем читает критический путь.
 
         Args:
@@ -220,6 +220,8 @@ class AerodynamicsCalculation(object):
                 raise ValueError('Critical path not found')
             forms.alert('Не найден диктующий путь, проверьте расчетность системы.',
                         'Ошибка', exitscript=True)
+        if snapshot_capture is not None:
+            snapshot_capture('before_coefficients', system, self.io)
         for element in network_elements:
             if element.InAnyCategory([self.io.categories.OST_DuctFitting,
                                       self.io.categories.OST_DuctTerminal]):
@@ -592,7 +594,7 @@ class AerodynamicsCalculation(object):
         return [0, name, length, real_size, flow, velocity,
                 coefficient, pressure_drop, 0, report_element_id]
 
-    def run(self, selected_system, output, snapshot_mode=False, trace=False):
+    def run(self, selected_system, output, snapshot_mode=False, trace=False, snapshot_capture=None):
         """Выполняет настройку Revit, расчет критического пути и подготовку отчета.
 
         Args:
@@ -614,11 +616,13 @@ class AerodynamicsCalculation(object):
         method = self.io.get_loss_methods()
         if method is None:
             raise ValueError('Specified coefficient calculation server not found')
-        self.process_method_setup(selected_system, method, snapshot_mode)
+        self.process_method_setup(selected_system, method, snapshot_mode, snapshot_capture)
         # Обе транзакции завершены: теперь нужен новый DuctNetwork и новый объект системы.
         selected_system = self.io.refresh_system(selected_system)
         system = self.doc.GetElement(selected_system.system.Id)
         density = self.io.density_kg_m3()
+        if snapshot_capture is not None:
+            snapshot_capture('after_coefficients', system, self.io)
         raw_data = self.form_raw_data_list(system, density, output, snapshot_mode=snapshot_mode)
         # Копии строк защищают raw_data от сортировки и объединения; display_data округляется отдельно.
         report_rows = [list(row) for row in raw_data]

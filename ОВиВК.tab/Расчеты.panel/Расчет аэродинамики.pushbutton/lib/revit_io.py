@@ -523,7 +523,7 @@ class RevitIO(object):
         self.system_is_supply = system.SystemType == DuctSystemType.SupplyAir
         if self.system_is_supply:
             self.critical_path_numbers.reverse()
-        self.section_indexes = self._get_all_sections_in_system()
+        self.section_indexes = self.get_section_indexes(system)
         self._rebuild_system_indexes()
 
     def _rebuild_system_indexes(self):
@@ -560,7 +560,7 @@ class RevitIO(object):
         """
         return self._critical_path_positions.get(element_id.GetIdValue())
 
-    def _get_all_sections_in_system(self):
+    def get_section_indexes(self, system):
         """Определяет доступные индексы секций текущей системы.
 
         Returns:
@@ -571,7 +571,7 @@ class RevitIO(object):
         found = set()
         for number in range(0, 500):
             try:
-                section = self.system.GetSectionByIndex(number)
+                section = system.GetSectionByIndex(number)
             except Exception:
                 section = None
             if section is None:
